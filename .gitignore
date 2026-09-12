@@ -37,3 +37,8 @@ _*.py
 _*.mp4
 *.bak
 *.log
+
+# --- 웹 UI ---
+web/node_modules/
+web/dist/
+data/proxy/
