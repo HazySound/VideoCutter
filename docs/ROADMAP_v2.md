@@ -51,7 +51,7 @@ web/       Vite + React + TypeScript + Tailwind + shadcn/radix + zustand + lucid
 | 0 안전망 ✅ (2026-09-12) | core 테스트, 버그 4개 수정, app.py 도메인 로직 core 이관, Python 3.13 | CTk 앱이 그대로 동작 |
 | 1 멀티소스 core ✅ (2026-09-12) | `Clip.source_id`, `Timeline.sources/primary/canvas`, `cue.source_id`, exporter `plan_inputs`+conform 필터+anullsrc, `ensure_primary_source` 자동 마이그레이션 | tests/test_export_integration.py 실제 2소스 인코딩 통과 |
 | 2 재생 스파이크 ✅ GO (2026-09-12) | `backend/media_server.py`(토큰 기반 Range 서버), `core/media_probe.py`(native/remux/proxy 판정 + ffmpeg 명령), `tools/playback_spike.py` | WebView2 152: mp4·mkv·mov·webm의 h264/hevc(10-bit 포함)/vp9 전부 재생+seek 정확. avi는 remux(h264, 0초)/proxy(mpeg4, NVENC 720p 1.8s/3초분) 후 재생 |
-| 3 웹 UI 이식 | 65개 콜백 인벤토리 체크리스트대로 뷰별 이식 | `main.py`(구) / `main_web.py`(신) 병행, 패리티 후 교체 |
+| 3 웹 UI 이식 🚧 진행 중 | 완료: backend/session.py·api.py, main_web.py, web/ 골격(툴바·미디어·프리뷰 seek-시퀀서·캔버스 타임라인·인스펙터·단축키), 재생 불가 포맷 자동 변환. 남은 것: 자막 WYSIWYG+패널+폰트 선택창, 추출 목록/자르기, 인코딩(자막 import·번인·라이브러리), 설정/드라이브, 내보내기 진행률, 우클릭 메뉴, `<video>` error→proxy 폴백 | `main.py`(구) / `main_web.py`(신) 병행, 패리티 후 교체 |
 | 4 멀티소스 UI | 미디어 빈, 드래그 삽입, A/B 프리뷰, 캔버스 설정, 파형 | 사용자 테스트 |
 | 5 마무리 | 불편사항, PyInstaller + web/dist 패키징, VLC 제거, WebView2 체크 | 빌드 |
 
@@ -66,3 +66,24 @@ web/       Vite + React + TypeScript + Tailwind + shadcn/radix + zustand + lucid
 - 자동 exe 빌드 금지. "빌드해줘" 할 때만.
 - 새 필드 추가는 구버전 JSON 마이그레이션 동반.
 - 비파괴 편집·스냅·드래그 재정렬·GPU 인코딩 원칙 유지.
+
+## 다른 PC에서 이어서 작업하기
+
+1. 클론 후 Python 3.13 venv:
+   ```
+   py -3.13 -m venv venv
+   venv\Scripts\pip install -r requirements.txt
+   ```
+   (PyCharm은 2024.2 이상이어야 3.13 인식. 인터프리터 = `venv\Scripts\python.exe`)
+2. Node 22+ 설치 후 웹 UI 빌드:
+   ```
+   cd web && npm install && npm run build
+   ```
+3. `assets/google_oauth.json`은 git에 없음 — 원래 PC에서 복사 (구글 백업 안 쓰면 없어도 됨).
+4. 실행: 구 UI `python main.py` / 신 UI `python main_web.py` (개발 중엔 `web`에서 `npm run dev` 켜고 `VC_DEV=1 python main_web.py`로 핫리로드).
+5. 테스트: `venv\Scripts\python -m pytest`.
+
+### pywebview 주의 (3단계에서 겪은 것)
+- `js_api` 객체의 **공개 속성은 전부 JS에 노출되며 중첩 객체를 재귀 순회**한다. 창/서버/세션 같은 것은 반드시 `_`로 시작하는 이름으로 둘 것 (안 그러면 `DefaultFont.FontFamily…` 에러 폭주 + 느려짐).
+- `window.x`/`window.title` 같은 창 속성을 GUI 외 스레드에서 읽으면 교착("응답 없음"). `evaluate_js`만 사용.
+- 창을 띄우는 자동 테스트는 돌리지 말 것. 백엔드는 `backend/session.py`를 헤드리스로 검증하고 실제 창은 사람이 실행.
