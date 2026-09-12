@@ -1,0 +1,12 @@
+customtkinter>=5.2.0
+python-vlc>=3.0.20
+Pillow>=10.0.0
+requests>=2.31.0
+imageio-ffmpeg>=0.4.9
+# Google Drive 동기화 (core/gdrive.py, core/gsync.py)
+google-api-python-client>=2.100.0
+google-auth>=2.30.0
+google-auth-oauthlib>=1.2.0
+google-auth-httplib2>=0.2.0
+# exe 빌드용 (build.py / VideoCutter.spec)
+pyinstaller>=6.0

@@ -1,0 +1,37 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# --- PyInstaller 빌드 산출물 (build.py 로 재생성) ---
+build/
+dist/
+*.manifest
+
+# --- IDE / 로컬 툴 설정 ---
+.idea/
+.vscode/
+.claude/settings.local.json
+
+# --- 런타임 데이터 (기기별) ---
+# VLC 런타임: 첫 실행 시 자동 다운로드됨 (core/vlc_bootstrap.py)
+data/vendor/
+data/extract_cache/
+output/
+fonts/*
+!fonts/.gitkeep
+
+# --- 비밀 정보 (절대 커밋 금지) ---
+# Google 로그인 토큰 (사용자 인증 정보)
+data/google_token/
+data/google_token.json
+# OAuth 클라이언트 시크릿 — 새 PC로는 수동 복사 (private 레포면 아래 줄 제거 가능)
+assets/google_oauth.json
+
+# --- 임시/스크린샷 ---
+cap*.png
+_*.py
+_*.mp4
+*.bak
+*.log
