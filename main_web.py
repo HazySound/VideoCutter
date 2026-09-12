@@ -30,7 +30,7 @@ def main() -> int:
         "VideoCutter", target, js_api=api, width=1480, height=900, min_size=(1100, 640),
         background_color="#1B1916",
     )
-    api.window = window
+    api._attach(window)
     window.events.closing += api.flush
     webview.start(gui="edgechromium", debug=dev, private_mode=False)
     media.stop()

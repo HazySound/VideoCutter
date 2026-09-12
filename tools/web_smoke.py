@@ -65,7 +65,7 @@ def run(window, api, video, log):
     time.sleep(1.5)
     log.append(("empty", state(window), shot(window, "1_empty.png")))
     view = api.open_video(video)
-    api.emit("project", view)
+    api._emit("project", view)
     time.sleep(2.0)
     log.append(("opened", state(window), shot(window, "2_opened.png")))
     js(window, "window.__vcStore.getState().seekTo(2500)")
@@ -110,7 +110,7 @@ def main():
     api = Api(media)
     window = webview.create_window(TITLE, DIST, js_api=api, width=1480, height=900,
                                    background_color="#1B1916")
-    api.window = window
+    api._attach(window)
     log = []
     webview.start(run, (window, api, video, log), gui="edgechromium")
     media.stop()

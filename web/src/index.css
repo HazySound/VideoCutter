@@ -1,14 +1,16 @@
 @import "tailwindcss";
 
+/* Bundled app font (same Pretendard files the burn-in uses). Relative URLs so
+   Vite bundles them and the built page also works when opened from disk. */
 @font-face {
   font-family: "Pretendard";
-  src: url("/fonts/Pretendard-Regular.ttf") format("truetype");
+  src: url("./assets/fonts/Pretendard-Regular.ttf") format("truetype");
   font-weight: 400;
   font-display: block;
 }
 @font-face {
   font-family: "Pretendard";
-  src: url("/fonts/Pretendard-Bold.ttf") format("truetype");
+  src: url("./assets/fonts/Pretendard-Bold.ttf") format("truetype");
   font-weight: 700;
   font-display: block;
 }
