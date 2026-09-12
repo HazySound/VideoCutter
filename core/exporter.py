@@ -226,6 +226,8 @@ class Exporter:
     ) -> None:
         if self.is_busy():
             raise RuntimeError("Exporter is already running")
+        if req.timeline is None or req.timeline.is_empty():
+            raise ValueError("timeline is empty — nothing to export")
         self._cancel = False
         self._thread = threading.Thread(
             target=self._run_export, args=(req, on_done, on_progress), daemon=True

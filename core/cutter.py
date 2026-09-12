@@ -7,32 +7,16 @@ from typing import Callable, List, Optional
 
 from imageio_ffmpeg import get_ffmpeg_exe
 
+from core.naming import sanitize_name, unique_path
+
 
 _FFMPEG = get_ffmpeg_exe()
-_INVALID_FILENAME_CHARS = set('<>:"/\\|?*')
 
 
 def _no_window_flag() -> int:
     if sys.platform.startswith("win"):
         return getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     return 0
-
-
-def _sanitize_filename(name: str) -> str:
-    safe = "".join(c if c not in _INVALID_FILENAME_CHARS else "_" for c in name).strip().rstrip(".")
-    return safe or "untitled"
-
-
-def _unique_output_path(output_dir: str, stem: str, ext: str) -> str:
-    base = os.path.join(output_dir, f"{stem}{ext}")
-    if not os.path.exists(base):
-        return base
-    n = 2
-    while True:
-        cand = os.path.join(output_dir, f"{stem}_{n}{ext}")
-        if not os.path.exists(cand):
-            return cand
-        n += 1
 
 
 @dataclass
@@ -126,8 +110,8 @@ class Cutter:
 
     def _cut_one(self, job: CutJob, output_dir: str) -> CutResult:
         ext = ".mp4"  # all exports are mp4
-        stem = _sanitize_filename(job.title)
-        out_path = _unique_output_path(output_dir, stem, ext)
+        stem = sanitize_name(job.title)
+        out_path = unique_path(output_dir, stem, ext)
         duration_s = max(0.0, (job.end_ms - job.start_ms) / 1000.0)
         if job.reencode:
             cmd = self._reencode_cmd(job, out_path, duration_s)

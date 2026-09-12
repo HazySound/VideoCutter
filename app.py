@@ -4,7 +4,6 @@ import os
 import re
 import sys
 import threading
-import uuid
 from typing import List, Optional, Tuple
 
 import customtkinter as ctk
@@ -15,9 +14,6 @@ from config import (
     SAVE_DEBOUNCE_MS,
     OUTPUT_DIR,
     RESOURCE_DIR,
-    FONT_FAMILY,
-    FONT_REGULAR_PATH,
-    FONT_BOLD_PATH,
     APP_USER_MODEL_ID,
     WINDOW_STATE_PATH,
     MIN_VIDEO_W,
@@ -34,10 +30,15 @@ from core.video_player import VideoMeta as PlayerMeta
 from core.segment_store import Segment, SegmentStore, VideoMetaDTO
 from core.thumbnail import generate_thumbnail
 from core.cutter import Cutter, CutJob, CutResult
-from core.edit_project import Timeline, Clip
+from core.edit_project import Timeline
 from core.exporter import Exporter, ExportRequest
 from core.backup import create_backup, list_backups, load_backup
 from core.subtitle import SubtitleTrack, to_ass
+from core import subtitle_axis as sax
+from core.undo import UndoHistory
+from core.naming import sanitize_name, unique_path
+from core.extract_plan import covers_whole_source, mini_timeline_for, plan_extract
+from core.burn import write_ass_temp, collect_fonts_dir, cleanup_burn
 from core.encoded_library import EncodedLibrary
 from ui.video_panel import VideoPanel, VIEW_EXTRACT, VIEW_EDIT, VIEW_ENCODE
 from ui.segment_panel import SegmentPanel
@@ -58,8 +59,7 @@ class SessionState:
     """Per-tab working context. Each tab keeps its own video + data; on tab switch
     the app swaps the active fields out to/in from these."""
     __slots__ = ("video_path", "playhead_ms", "store", "timeline",
-                 "subtitle_track", "encode_track", "selected_sub_id",
-                 "undo_stack", "undo_idx")
+                 "subtitle_track", "encode_track", "selected_sub_id", "undo")
 
     def __init__(self):
         self.video_path = None
@@ -69,8 +69,7 @@ class SessionState:
         self.subtitle_track = None
         self.encode_track = None
         self.selected_sub_id = None
-        self.undo_stack = []
-        self.undo_idx = -1
+        self.undo = UndoHistory(UNDO_LIMIT)
 
 
 def _parse_geometry(geo: str) -> Optional[Tuple[int, int, int, int]]:
@@ -176,8 +175,7 @@ class App(ctk.CTk):
         # Undo/redo: one unified snapshot stack across timeline + subtitles +
         # extract list. A snapshot is recorded each time the (debounced) auto-save
         # flushes, so a burst of live edits coalesces into one undo step.
-        self._undo_stack: List[dict] = []
-        self._undo_idx: int = -1
+        self._undo = UndoHistory(UNDO_LIMIT)
         self._suppress_snapshot: bool = False
 
         self.grid_rowconfigure(1, weight=1)
@@ -514,8 +512,7 @@ class App(ctk.CTk):
         s.subtitle_track = self.subtitle_track
         s.encode_track = self.encode_track
         s.selected_sub_id = self._selected_sub_id
-        s.undo_stack = self._undo_stack
-        s.undo_idx = self._undo_idx
+        s.undo = self._undo
 
     def _load_session(self, view: str) -> None:
         s = self._sessions.get(view)
@@ -527,8 +524,7 @@ class App(ctk.CTk):
         self.subtitle_track = s.subtitle_track
         self.encode_track = s.encode_track
         self._selected_sub_id = s.selected_sub_id
-        self._undo_stack = s.undo_stack
-        self._undo_idx = s.undo_idx
+        self._undo = s.undo
         # Clear the overlay so the old tab's subtitles don't flash before refresh.
         self.video_panel.set_subtitles([], None)
         # Swap the shared player to this tab's video (or empty it).
@@ -630,35 +626,19 @@ class App(ctk.CTk):
     # --- subtitle time axis: cues are stored in ORIGINAL source time so they
     #     stay glued to their footage across cut/join/reorder. These convert to/
     #     from the timeline (edited) time used by the playhead/preview/output. ---
+    #     The arithmetic lives in core.subtitle_axis; these are thin wrappers. ---
     def _tl_to_src(self, tl_ms: int) -> int:
-        """Timeline position -> original source ms (the frame being viewed)."""
-        if self.timeline is None:
-            return tl_ms
-        loc = self.timeline.locate(tl_ms)
-        return loc[1] if loc else tl_ms
+        return sax.tl_to_src(self.timeline, tl_ms)
 
     def _src_to_tl(self, src_ms: int) -> int:
-        """Original source ms -> first timeline position that shows it."""
-        if self.timeline is None:
-            return src_ms
-        pieces = self.timeline.source_range_to_timeline(src_ms, src_ms + 1)
-        return pieces[0][0] if pieces else 0
+        return sax.src_to_tl(self.timeline, src_ms)
 
     def _cue_display_range(self, c):
-        """A cue's span in the edited timeline (first piece start .. last piece
-        end) for display/editing, or None if its footage was cut away."""
-        if self.timeline is None:
-            return (c.start_ms, c.end_ms)
-        pieces = self.timeline.source_range_to_timeline(c.start_ms, c.end_ms)
-        if not pieces:
-            return None
-        return (pieces[0][0], pieces[-1][1])
+        return sax.cue_display_range(self.timeline, c)
 
     def _push_subtitles(self) -> None:
         """Hand the edit-tab cues + style + selection to the video panel, which
-        shows whichever cue is active at the current playhead (live). Cues are in
-        source time, so map each to its timeline piece(s); a cue whose footage was
-        cut away maps to nothing and simply disappears."""
+        shows whichever cue is active at the current playhead (live)."""
         if self._view != VIEW_EDIT:
             return  # the overlay belongs to whichever tab is showing
         if self.subtitle_track is None:
@@ -667,15 +647,8 @@ class App(ctk.CTk):
         if self.store is not None:
             self.video_panel.set_video_size(
                 self.store.video_meta.width, self.store.video_meta.height)
-        t = self.subtitle_track
-        cues = []
-        for c in t.cues:
-            pieces = (self.timeline.source_range_to_timeline(c.start_ms, c.end_ms)
-                      if self.timeline else [(c.start_ms, c.end_ms)])
-            for ts, te in pieces:
-                cues.append({"id": c.id, "start": ts, "end": te, "text": c.text,
-                             "x": c.x, "y": c.y, "runs": c.runs(), "base": t.base_for(c)})
-        self.video_panel.set_subtitles(cues, self._selected_sub_id)
+        self.video_panel.set_subtitles(
+            sax.overlay_cues(self.subtitle_track, self.timeline), self._selected_sub_id)
 
     # --- encode tab (separate, imported subtitles; one global style) ---
 
@@ -909,29 +882,7 @@ class App(ctk.CTk):
             sp.set_cues([])
             self._push_subtitles()
             return
-        # One list row per timeline piece, sorted by timeline position. A cue
-        # scattered to several places (by reordering) shows as several rows with
-        # a "i/n" tag; a cut-away cue falls back to source time at the bottom.
-        rows = []
-        for c in self.subtitle_track.cues:
-            spans = (self.timeline.source_range_spans(c.start_ms, c.end_ms)
-                     if self.timeline else [(c.start_ms, c.end_ms, c.start_ms, c.end_ms)])
-            if not spans:
-                rows.append((float("inf"), {
-                    "id": c.id, "row_key": f"{c.id}#x", "seek_ms": None,
-                    "start_ms": c.start_ms, "end_ms": c.end_ms,
-                    "src_start": c.start_ms, "src_end": c.end_ms,
-                    "text": c.text, "individual": c.spans is not None, "part": None}))
-                continue
-            multi = len(spans) > 1
-            for i, (ts, te, ss, se) in enumerate(spans):
-                rows.append((ts, {
-                    "id": c.id, "row_key": f"{c.id}#{i}", "seek_ms": ts,
-                    "start_ms": ts, "end_ms": te, "src_start": ss, "src_end": se,
-                    "text": c.text, "individual": c.spans is not None,
-                    "part": (f"{i + 1}/{len(spans)}" if multi else None)}))
-        rows.sort(key=lambda x: x[0])
-        sp.set_cues([d for _, d in rows])
+        sp.set_cues(sax.cue_rows(self.subtitle_track, self.timeline))
         if self._selected_sub_id is not None:
             sp.set_selected(self._selected_sub_id)
         self._push_subtitles()
@@ -971,37 +922,14 @@ class App(ctk.CTk):
     def _on_sub_delete(self, cue_id: str, src_start=None, src_end=None) -> None:
         if self.subtitle_track is None:
             return
-        c = self.subtitle_track.get(cue_id)
-        if c is None:
-            return
         # A scattered cue's list row deletes only its own source span. No span (or
         # a span covering the whole cue) deletes the cue entirely.
-        whole = (src_start is None or src_end is None
-                 or (src_start <= c.start_ms and src_end >= c.end_ms))
-        if whole:
-            if self.subtitle_track.remove(cue_id):
-                if self._selected_sub_id == cue_id:
-                    self._selected_sub_id = None
-                    self._push_subtitles()
-                self._persist_subtitles()
-                self._refresh_subtitles_ui()
+        result = sax.delete_cue_span(self.subtitle_track, cue_id, src_start, src_end)
+        if result is None:
             return
-
-        ds = max(int(src_start), c.start_ms)
-        de = min(int(src_end), c.end_ms)
-        if de <= ds:
-            return  # nothing of this cue in that span
-        if ds <= c.start_ms:                 # front piece: trim the start forward
-            c.start_ms = de
-        elif de >= c.end_ms:                 # back piece: trim the end back
-            c.end_ms = ds
-        else:                                # middle piece: split into two cues
-            orig_end = c.end_ms
-            c.end_ms = ds
-            nc = self.subtitle_track.add(de, orig_end, c.text)
-            nc.spans = copy.deepcopy(c.spans)
-            nc.box_style = copy.deepcopy(c.box_style)
-            nc.x, nc.y = c.x, c.y
+        if result == "removed" and self._selected_sub_id == cue_id:
+            self._selected_sub_id = None
+            self._push_subtitles()
         self._persist_subtitles()
         self._refresh_subtitles_ui()
 
@@ -1018,14 +946,7 @@ class App(ctk.CTk):
         c = self.subtitle_track.get(cue_id)
         if c is None:
             return
-        ns = c.start_ms if start_ms is None else max(0, int(start_ms))
-        ne = c.end_ms if end_ms is None else max(0, int(end_ms))
-        if ne <= ns:  # keep a minimum length, clamping whichever end didn't move
-            if end_ms is None:
-                ns = max(0, ne - 100)
-            else:
-                ne = ns + 100
-        c.start_ms, c.end_ms = ns, ne
+        sax.apply_cue_times(c, start_ms, end_ms)
         self._persist_subtitles()
         self._refresh_subtitles_ui()
         ts, te = self._cue_display_range(c) or (c.start_ms, c.end_ms)
@@ -1163,7 +1084,7 @@ class App(ctk.CTk):
         w = self.store.video_meta.width or 1920
         h = self.store.video_meta.height or 1080
         stem = os.path.splitext(os.path.basename(self._current_video_path or "subtitle"))[0]
-        path = self._unique_path(out_dir, stem, ".ass")
+        path = unique_path(out_dir, stem, ".ass")
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(to_ass(self.subtitle_track, w, h))
@@ -1175,21 +1096,21 @@ class App(ctk.CTk):
         if self._current_video_path is None or self.store is None:
             messagebox.showinfo("알림", "영상을 먼저 불러오세요.")
             return
-        if self.exporter.is_busy():
-            messagebox.showinfo("알림", "이미 내보내는 작업이 진행 중입니다.")
+        if self.exporter.is_busy() or self.cutter.is_busy():
+            messagebox.showinfo("알림", "이미 작업이 진행 중입니다.")
             return
 
         # Encode tab: burn the imported subtitles over the WHOLE (uncut) video.
         # Edit tab: cut & join with this video's authored subtitles.
         encode = (self._view == VIEW_ENCODE)
         panel = self.encode_panel if encode else self.edit_panel
+        m = self.store.video_meta
         if encode:
             if self.encode_track is None or self.encode_track.is_empty():
                 messagebox.showinfo("알림", "입힐 자막이 없습니다. 자막파일을 불러오세요.")
                 return
             track = self.encode_track
-            ass_path = self._build_ass_for(track)
-            m = self.store.video_meta
+            ass_path = write_ass_temp(track, m.width, m.height)
             timeline = Timeline.whole(m.duration_ms, m.fps)
             suffix = "_자막"
         else:
@@ -1208,8 +1129,8 @@ class App(ctk.CTk):
             messagebox.showerror("오류", f"저장 폴더를 만들 수 없습니다:\n{e}")
             return
         stem = os.path.splitext(os.path.basename(self._current_video_path))[0]
-        out_path = self._unique_path(out_dir, f"{stem}{suffix}", ".mp4")
-        fonts_dir, fonts_temp = self._build_subtitle_fonts_dir(track) if ass_path else (None, False)
+        out_path = unique_path(out_dir, f"{stem}{suffix}", ".mp4")
+        fonts_dir, fonts_temp = collect_fonts_dir(track) if ass_path else (None, False)
         volume = self.encode_panel.get_volume() if encode else 1.0
         req = ExportRequest(timeline, self._current_video_path, out_path,
                             ass_path=ass_path, fonts_dir=fonts_dir, volume=volume)
@@ -1243,16 +1164,8 @@ class App(ctk.CTk):
                         ass_path=None, temp_fonts=None, panel=None, lib_info=None) -> None:
         if panel is None:
             panel = self.edit_panel
-        # Clean up the temp .ass + per-export font dir (ffmpeg already copied
-        # what it needed into its own workdir before this fires).
-        if ass_path and os.path.isfile(ass_path):
-            try:
-                os.remove(ass_path)
-            except OSError:
-                pass
-        if temp_fonts and os.path.isdir(temp_fonts):
-            import shutil
-            shutil.rmtree(temp_fonts, ignore_errors=True)
+        # ffmpeg already copied the .ass/fonts into its own workdir before this fires.
+        cleanup_burn(ass_path, temp_fonts)
         panel.set_export_enabled(True)
         if ok:
             if lib_info is not None and os.path.isfile(out_path):
@@ -1271,113 +1184,18 @@ class App(ctk.CTk):
         # Edit-tab cues are in source time; convert to the edited timeline so the
         # burn lands on the right frames (and cut-away cues drop out).
         if self.subtitle_track is None or self.subtitle_track.is_empty() \
-                or self.timeline is None:
+                or self.timeline is None or self.store is None:
             return None
-        return self._build_ass_for(self._subtrack_to_timeline(self.subtitle_track, self.timeline))
-
-    def _subtrack_to_timeline(self, track, timeline):
-        """Map a source-time subtitle track onto `timeline` (edited) time, for
-        burn/extract. A cue split across clips becomes several cues; a cue whose
-        footage was deleted maps to nothing."""
-        from core.subtitle import SubtitleTrack
-        cues = []
-        for c in track.cues:
-            for ts, te in timeline.source_range_to_timeline(c.start_ms, c.end_ms):
-                nc = copy.deepcopy(c)
-                nc.start_ms = ts
-                nc.end_ms = te
-                cues.append(nc)
-        return SubtitleTrack(cues=cues, style=track.style)
-
-    def _build_ass_for(self, track) -> Optional[str]:
-        """Write a subtitle track to a temp .ass for burn-in, or None."""
-        if track is None or track.is_empty() or self.store is None:
-            return None
-        w = self.store.video_meta.width or 1920
-        h = self.store.video_meta.height or 1080
-        import tempfile
-        fd, path = tempfile.mkstemp(suffix=".ass", prefix="vc_sub_")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(to_ass(track, w, h))
-        except OSError:
-            return None
-        return path
-
-    def _build_subtitle_fonts_dir(self, track=None):
-        """Collect every font file the track actually uses into a temp dir for
-        libass. Returns (dir, is_temp). If only the bundled default is used, the
-        bundled fonts dir is returned (no temp, nothing to clean up)."""
-        default_dir = os.path.join(RESOURCE_DIR, "assets", "fonts")
-        if track is None:
-            track = self.subtitle_track
-        if track is None or track.is_empty():
-            return default_dir, False
-
-        families = set()
-        track_default = track.style.to_dict().get("font_family") or FONT_FAMILY
-        families.add(track_default)
-        for c in track.cues:
-            base = track.base_for(c)
-            if base.get("font_family"):
-                families.add(base["font_family"])
-            for sp in (c.spans or []):
-                st = sp.get("style") or {}
-                if st.get("font_family"):
-                    families.add(st["font_family"])
-
-        # Only the bundled default in use -> no need to gather anything.
-        if families <= {FONT_FAMILY}:
-            return default_dir, False
-
-        from core.fonts import font_path_for
-        paths = set()
-        for fam in families:
-            for bold in (False, True):
-                p = font_path_for(fam, bold)
-                if p and os.path.isfile(p):
-                    paths.add(p)
-        for p in (FONT_REGULAR_PATH, FONT_BOLD_PATH):  # keep default as fallback
-            if os.path.isfile(p):
-                paths.add(p)
-
-        import tempfile
-        import shutil
-        d = tempfile.mkdtemp(prefix="vc_fonts_")
-        for p in paths:
-            try:
-                shutil.copy(p, d)
-            except OSError:
-                pass
-        return d, True
-
-    @staticmethod
-    def _sanitize_name(name: str) -> str:
-        invalid = set('<>:"/\\|?*')
-        safe = "".join(c if c not in invalid else "_" for c in (name or "")).strip().rstrip(".")
-        return safe or "untitled"
-
-    def _unique_path(self, output_dir: str, stem: str, ext: str) -> str:
-        base = os.path.join(output_dir, f"{stem}{ext}")
-        if not os.path.exists(base):
-            return base
-        n = 2
-        while True:
-            cand = os.path.join(output_dir, f"{stem}_{n}{ext}")
-            if not os.path.exists(cand):
-                return cand
-            n += 1
+        m = self.store.video_meta
+        return write_ass_temp(sax.track_to_timeline(self.subtitle_track, self.timeline),
+                              m.width, m.height)
 
     # --- work-history reset / backup / restore ---
 
     def _timeline_is_pristine(self) -> bool:
         if self.timeline is None or self.store is None:
             return True
-        cl = self.timeline.clips
-        if len(cl) != 1:
-            return False
-        dur = self.store.video_meta.duration_ms
-        return cl[0].src_in_ms == 0 and abs(cl[0].src_out_ms - dur) <= 1
+        return covers_whole_source(self.timeline, self.store.video_meta.duration_ms)
 
     def _on_reset_timeline(self) -> None:
         if self.store is None or self.timeline is None:
@@ -1501,11 +1319,7 @@ class App(ctk.CTk):
         # Migrate legacy cues (stored in timeline time) to source time, once per
         # video. For an unedited timeline this is a no-op (timeline == source).
         if self.store.subtitle_axis != "source" and not self.subtitle_track.is_empty():
-            for c in self.subtitle_track.cues:
-                c.start_ms = self._tl_to_src(c.start_ms)
-                c.end_ms = self._tl_to_src(c.end_ms)
-                if c.end_ms <= c.start_ms:
-                    c.end_ms = c.start_ms + 100
+            sax.migrate_to_source_axis(self.subtitle_track, self.timeline)
         self.store.subtitle_axis = "source"
         self.store.subtitle_data = self.subtitle_track.to_dict()
         self._selected_sub_id = None
@@ -1775,7 +1589,7 @@ class App(ctk.CTk):
         include_sub = self.edit_panel.is_subtitle_extract()
         has_subs = (include_sub and self.subtitle_track is not None
                     and not self.subtitle_track.is_empty())
-        passthrough = self._timeline_is_passthrough()
+        passthrough = covers_whole_source(self.timeline, self.store.video_meta.duration_ms)
         # No encoding needed (no subtitle to burn AND no cut/join edit): cut
         # straight from the source — stream-copy (fast) or, if precise, re-encode
         # just the requested range. Otherwise encode each segment on its own.
@@ -1783,15 +1597,6 @@ class App(ctk.CTk):
             self._run_cut(segs, source="edit", reencode=reencode)
         else:
             self._run_edit_extract(segs, include_sub=include_sub)
-
-    def _timeline_is_passthrough(self) -> bool:
-        """True when the timeline is the whole source uncut (edited == original)."""
-        tl = self.timeline
-        if tl is None or len(tl.clips) != 1:
-            return False
-        c = tl.clips[0]
-        dur = self.store.video_meta.duration_ms if self.store else 0
-        return c.src_in_ms <= 0 and c.src_out_ms >= dur
 
     # --- editor extract: encode each extract segment on its own (whichever
     #     needs encoding because of subtitles or a cut/join edit) ---
@@ -1815,17 +1620,7 @@ class App(ctk.CTk):
 
         # Map each extract segment onto the current timeline. Single-piece only for
         # now; split/deleted ranges are skipped.
-        pieces_jobs = []   # (segment, tl_start_ms, tl_end_ms)
-        skipped = []
-        for s in segments:
-            pcs = self.timeline.source_range_to_timeline(s.start_ms, s.end_ms)
-            if not pcs:
-                skipped.append((s.title, "편집으로 삭제된 구간"))
-                continue
-            if len(pcs) > 1:
-                skipped.append((s.title, "편집으로 나뉜 구간(이어붙이기 미지원)"))
-                continue
-            pieces_jobs.append((s, pcs[0][0], pcs[0][1]))
+        pieces_jobs, skipped = plan_extract(self.timeline, segments)
         if not pieces_jobs:
             self.edit_panel.show_cut_idle("추출할 구간이 없습니다")
             if skipped:
@@ -1854,22 +1649,20 @@ class App(ctk.CTk):
             self._segmented_done()
             return
         seg, ps, pe = self._seg_jobs[idx]
-        mini_tl = self._mini_timeline_for(seg)
+        mini_tl = mini_timeline_for(self.timeline, seg.start_ms, seg.end_ms)
         ass_path = None
         temp_fonts = None
+        fonts_dir = None
         if self._seg_include_sub:
             # Cues are in source time; map them onto this segment's mini-timeline.
-            sub = self._subtrack_to_timeline(self.subtitle_track, mini_tl)
+            sub = sax.track_to_timeline(self.subtitle_track, mini_tl)
             if not sub.is_empty():
-                ass_path = self._build_ass_for(sub)
-                fonts_dir, fonts_temp = self._build_subtitle_fonts_dir(self.subtitle_track)
+                m = self.store.video_meta
+                ass_path = write_ass_temp(sub, m.width, m.height)
+                fonts_dir, fonts_temp = collect_fonts_dir(self.subtitle_track)
                 temp_fonts = fonts_dir if fonts_temp else None
-            else:
-                fonts_dir = None
-        else:
-            fonts_dir = None
-        stem = self._sanitize_name(seg.title)
-        out_path = self._unique_path(self._seg_out_dir, stem, ".mp4")
+        stem = sanitize_name(seg.title)
+        out_path = unique_path(self._seg_out_dir, stem, ".mp4")
         req = ExportRequest(mini_tl, self._current_video_path, out_path,
                             ass_path=ass_path, fonts_dir=fonts_dir if ass_path else None)
         label = f"구간 {idx + 1}/{total} 인코딩"
@@ -1885,7 +1678,7 @@ class App(ctk.CTk):
         self.exporter.export(req, on_done, on_progress)
 
     def _after_segment(self, idx, ok, err, out_path, ass_path, temp_fonts) -> None:
-        self._cleanup_burn(ass_path, temp_fonts)
+        cleanup_burn(ass_path, temp_fonts)
         seg = self._seg_jobs[idx][0]
         if err == "취소됨":
             self._safe_remove(out_path)
@@ -1917,29 +1710,6 @@ class App(ctk.CTk):
             if msgs:
                 messagebox.showwarning("일부 건너뜀/실패", "\n".join(msgs[:8]))
         self._seg_cancelled = False
-
-    def _mini_timeline_for(self, seg):
-        """A timeline covering just this segment's portion of the edit — the source
-        clip pieces it overlaps, in timeline order — so a per-segment encode matches
-        the full edit exactly (a deleted middle stays deleted)."""
-        clips = []
-        for c in self.timeline.clips:
-            lo = max(seg.start_ms, c.src_in_ms)
-            hi = min(seg.end_ms, c.src_out_ms)
-            if hi > lo:
-                clips.append(Clip(id=uuid.uuid4().hex, src_in_ms=lo, src_out_ms=hi,
-                                  src_in_frame=0, src_out_frame=0))
-        return Timeline(self.timeline.fps, clips)
-
-    def _cleanup_burn(self, ass_path, temp_fonts) -> None:
-        if ass_path and os.path.isfile(ass_path):
-            try:
-                os.remove(ass_path)
-            except OSError:
-                pass
-        if temp_fonts and os.path.isdir(temp_fonts):
-            import shutil
-            shutil.rmtree(temp_fonts, ignore_errors=True)
 
     @staticmethod
     def _safe_remove(path) -> None:
@@ -2262,7 +2032,7 @@ class App(ctk.CTk):
         self._save_after_id = None
         self._record_undo_point()
         if self.store is not None:
-            self.store.undo_data = {"stack": self._undo_stack, "idx": self._undo_idx}
+            self.store.undo_data = self._undo.to_dict()
             self.store.save_now()
 
     # --- undo / redo ---
@@ -2279,48 +2049,20 @@ class App(ctk.CTk):
             "selected_sub": self._selected_sub_id,
         }
 
-    @staticmethod
-    def _snapshot_key(snap: dict) -> str:
-        """Data-only identity (ignores selection) for de-duping undo points."""
-        return json.dumps([snap["timeline"], snap["subtitles"], snap["segments"]],
-                          sort_keys=True, ensure_ascii=False)
-
     def _reset_undo_history(self) -> None:
         """Restore a persisted undo history for this video if present; otherwise
         start a fresh stack with the current state as the baseline."""
-        if self.store is not None and isinstance(self.store.undo_data, dict):
-            stack = self.store.undo_data.get("stack")
-            idx = self.store.undo_data.get("idx", -1)
-            if isinstance(stack, list) and stack and isinstance(idx, int) \
-                    and 0 <= idx < len(stack):
-                self._undo_stack = stack
-                self._undo_idx = idx
-                self._update_undo_buttons()
-                return
-        self._undo_stack = []
-        self._undo_idx = -1
-        snap = self._capture_snapshot()
-        if snap is not None:
-            self._undo_stack.append(snap)
-            self._undo_idx = 0
+        self._undo = UndoHistory(UNDO_LIMIT)
+        if not (self.store is not None and self._undo.load(self.store.undo_data)):
+            self._undo.reset(self._capture_snapshot())
         self._update_undo_buttons()
 
     def _record_undo_point(self) -> None:
         if self._suppress_snapshot or self.store is None:
             return
         snap = self._capture_snapshot()
-        if snap is None:
-            return
-        if (self._undo_idx >= 0
-                and self._snapshot_key(self._undo_stack[self._undo_idx])
-                == self._snapshot_key(snap)):
-            return  # data unchanged since the last recorded point
-        del self._undo_stack[self._undo_idx + 1:]  # drop any redo branch
-        self._undo_stack.append(snap)
-        if len(self._undo_stack) > UNDO_LIMIT:
-            self._undo_stack.pop(0)
-        self._undo_idx = len(self._undo_stack) - 1
-        self._update_undo_buttons()
+        if snap is not None and self._undo.record(snap):
+            self._update_undo_buttons()
 
     def _flush_pending_save(self) -> None:
         """Force the debounced save (and thus its undo snapshot) to happen now,
@@ -2334,19 +2076,17 @@ class App(ctk.CTk):
 
     def _do_undo(self) -> None:
         self._flush_pending_save()
-        if self._undo_idx <= 0:
-            return
-        self._undo_idx -= 1
-        self._restore_snapshot(self._undo_stack[self._undo_idx])
-        self._update_undo_buttons()
+        snap = self._undo.undo()
+        if snap is not None:
+            self._restore_snapshot(snap)
+            self._update_undo_buttons()
 
     def _do_redo(self) -> None:
         self._flush_pending_save()
-        if self._undo_idx >= len(self._undo_stack) - 1:
-            return
-        self._undo_idx += 1
-        self._restore_snapshot(self._undo_stack[self._undo_idx])
-        self._update_undo_buttons()
+        snap = self._undo.redo()
+        if snap is not None:
+            self._restore_snapshot(snap)
+            self._update_undo_buttons()
 
     def _restore_snapshot(self, snap: dict) -> None:
         if self.store is None:
@@ -2370,7 +2110,7 @@ class App(ctk.CTk):
             self._selected_sub_id = sel if (
                 sel is not None and self.subtitle_track.get(sel) is not None) else None
 
-            self.store.undo_data = {"stack": self._undo_stack, "idx": self._undo_idx}
+            self.store.undo_data = self._undo.to_dict()
             self.store.save_now()
             if self._save_after_id is not None:  # restore_segments re-armed it
                 try:
@@ -2392,10 +2132,8 @@ class App(ctk.CTk):
         self._refresh_subtitles_ui()
 
     def _update_undo_buttons(self) -> None:
-        can_undo = self._undo_idx > 0
-        can_redo = 0 <= self._undo_idx < len(self._undo_stack) - 1
-        self.undo_btn.configure(state="normal" if can_undo else "disabled")
-        self.redo_btn.configure(state="normal" if can_redo else "disabled")
+        self.undo_btn.configure(state="normal" if self._undo.can_undo() else "disabled")
+        self.redo_btn.configure(state="normal" if self._undo.can_redo() else "disabled")
 
     def _on_key_undo(self, _ev):
         self._do_undo()

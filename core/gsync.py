@@ -20,6 +20,8 @@ from config import DATA_DIR
 from core import gdrive
 
 LOCAL_ONLY = {"google_token.json", "window_state.json", "gsync_meta.json"}
+# Sub-folders of data/ that are machine-local caches, never bundled.
+SKIP_DIRS = {"vendor", "extract_cache"}
 CURRENT = "current.zip"
 VER_PREFIX = "backup_"
 VER_SUFFIX = ".zip"
@@ -29,30 +31,50 @@ DEFAULT_KEEP = 30
 
 # --- local work-history bundle ---
 
+def _bundle_member_ok(rel: str) -> bool:
+    """Is this data/-relative posix path a work-history json we sync?"""
+    parts = rel.split("/")
+    if not rel or not rel.endswith(".json") or rel.endswith(".tmp"):
+        return False
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    if len(parts) == 1 and parts[0] in LOCAL_ONLY:
+        return False
+    if parts[0] in SKIP_DIRS:
+        return False
+    return True
+
+
 def _target_files():
-    try:
-        names = os.listdir(DATA_DIR)
-    except OSError:
-        return []
-    return sorted(fn for fn in names
-                  if fn.endswith(".json") and fn not in LOCAL_ONLY
-                  and os.path.isfile(os.path.join(DATA_DIR, fn)))
+    """data/-relative posix paths of every work-history json, recursively —
+    the per-video data/<video_id>/info.json files are the actual work."""
+    out = []
+    for root, dirs, files in os.walk(DATA_DIR):
+        rel_root = os.path.relpath(root, DATA_DIR).replace("\\", "/")
+        if rel_root == ".":
+            rel_root = ""
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for fn in files:
+            rel = f"{rel_root}/{fn}" if rel_root else fn
+            if _bundle_member_ok(rel):
+                out.append(rel)
+    return sorted(out)
 
 
 def _make_bundle() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for fn in _target_files():
-            z.write(os.path.join(DATA_DIR, fn), fn)
+        for rel in _target_files():
+            z.write(os.path.join(DATA_DIR, rel), rel)
     return buf.getvalue()
 
 
 def _bundle_hash() -> str:
     h = hashlib.sha256()
-    for fn in _target_files():
+    for rel in _target_files():
         try:
-            with open(os.path.join(DATA_DIR, fn), "rb") as f:
-                h.update(fn.encode("utf-8"))
+            with open(os.path.join(DATA_DIR, rel), "rb") as f:
+                h.update(rel.encode("utf-8"))
                 h.update(f.read())
         except OSError:
             pass
@@ -60,14 +82,19 @@ def _bundle_hash() -> str:
 
 
 def _apply_bundle(data: bytes) -> None:
-    """Extract a bundle over DATA_DIR — work-history json only, path-safe."""
+    """Extract a bundle over DATA_DIR — work-history json only, path-safe,
+    each file written atomically."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for name in z.namelist():
-            base = os.path.basename(name)
-            if base != name or not base.endswith(".json") or base in LOCAL_ONLY:
+            rel = name.replace("\\", "/")
+            if os.path.isabs(rel) or not _bundle_member_ok(rel):
                 continue
-            with z.open(name) as src, open(os.path.join(DATA_DIR, base), "wb") as dst:
-                dst.write(src.read())
+            dst = os.path.join(DATA_DIR, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".tmp"
+            with z.open(name) as src, open(tmp, "wb") as out:
+                out.write(src.read())
+            os.replace(tmp, dst)
 
 
 # --- local sync metadata ---

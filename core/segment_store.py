@@ -1,7 +1,7 @@
 import json
 import os
 import uuid
-from dataclasses import dataclass, asdict, field
+from dataclasses import dataclass, asdict, field, fields
 from datetime import datetime, timezone
 from typing import Callable, List, Optional
 
@@ -10,6 +10,31 @@ from config import video_json_path
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _from_dict(cls, d: dict, defaults: dict):
+    """Build a dataclass from a saved dict, ignoring unknown keys and filling
+    missing ones from `defaults` — so newer/older files never crash the load."""
+    known = {f.name for f in fields(cls)}
+    kw = dict(defaults)
+    kw.update({k: v for k, v in (d or {}).items() if k in known})
+    return cls(**kw)
+
+
+def _segment_from_dict(d: dict) -> "Segment":
+    start = int(d.get("start_ms", 0))
+    end = int(d.get("end_ms", start))
+    return _from_dict(Segment, d, {
+        "id": str(uuid.uuid4()), "title": "", "is_custom_title": False,
+        "start_ms": start, "start_frame": 0, "end_ms": end, "end_frame": 0,
+        "duration_ms": max(0, end - start), "thumbnail_path": "", "created_at": "",
+    })
+
+
+def _history_from_dict(d: dict) -> "CutHistoryEntry":
+    return _from_dict(CutHistoryEntry, d, {
+        "range_key": "", "cut_count": 0, "last_cut_at": "", "output_files": [],
+    })
 
 
 def range_key(start_ms: int, end_ms: int) -> str:
@@ -71,8 +96,10 @@ class SegmentStore:
             return
         with open(self.json_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        self.segments = [Segment(**s) for s in data.get("segments", [])]
-        self.cut_history = [CutHistoryEntry(**c) for c in data.get("cut_history", [])]
+        self.segments = [_segment_from_dict(s) for s in (data.get("segments") or [])
+                         if isinstance(s, dict)]
+        self.cut_history = [_history_from_dict(c) for c in (data.get("cut_history") or [])
+                            if isinstance(c, dict)]
         self.timeline_data = data.get("timeline")
         self.subtitle_data = data.get("subtitles")
         self.subtitle_axis = data.get("subtitle_axis")
@@ -182,7 +209,7 @@ class SegmentStore:
         self._request_save()
 
     def restore_segments(self, data: List[dict]) -> None:
-        self.segments = [Segment(**s) for s in data]
+        self.segments = [_segment_from_dict(s) for s in data if isinstance(s, dict)]
         self._sort_and_renumber()
         self._request_save()
 

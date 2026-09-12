@@ -1,4 +1,5 @@
-customtkinter>=5.2.0
+# Python 3.13 (venv 생성: C:\Python313\python.exe -m venv venv)
+customtkinter==5.2.2
 python-vlc>=3.0.20
 Pillow>=10.0.0
 requests>=2.31.0
@@ -8,5 +9,9 @@ google-api-python-client>=2.100.0
 google-auth>=2.30.0
 google-auth-oauthlib>=1.2.0
 google-auth-httplib2>=0.2.0
+# 웹 UI (로드맵 v2 2단계~)
+pywebview>=6.0
 # exe 빌드용 (build.py / VideoCutter.spec)
 pyinstaller>=6.0
+# 테스트: venv/Scripts/python -m pytest tests
+pytest>=8.0
