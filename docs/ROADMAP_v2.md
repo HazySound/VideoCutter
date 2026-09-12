@@ -31,7 +31,8 @@ web/       Vite + React + TypeScript + Tailwind + shadcn/radix + zustand + lucid
            자막 WYSIWYG = HTML 오버레이 div (object-fit contain 사각형 기준 x,y 0~1, 앵커 중앙 = ASS \an5\pos)
 ```
 
-### 재생
+### 재생 (2단계 스파이크로 검증됨)
+- 런타임 규칙: `playback_plan()`이 native면 원본 그대로, remux/proxy면 `data/proxy/`에 mp4 생성 후 그걸 재생. `<video>`가 error를 내면(판정 실패) proxy로 자동 폴백.
 - `<video>` + 로컬 Range 서버. 브라우저가 못 여는 포맷(avi, 일부 hevc/mkv)은 ffmpeg remux(`-c copy`) → 실패 시 NVENC 720p 프록시.
 - 프레임 정확 seek(VLC보다 개선). 멀티소스 미리보기 = `<video>` 2개 A/B 더블버퍼, 클립 경계에서 스왑.
 
@@ -49,7 +50,7 @@ web/       Vite + React + TypeScript + Tailwind + shadcn/radix + zustand + lucid
 |---|---|---|
 | 0 안전망 ✅ (2026-09-12) | core 테스트, 버그 4개 수정, app.py 도메인 로직 core 이관, Python 3.13 | CTk 앱이 그대로 동작 |
 | 1 멀티소스 core ✅ (2026-09-12) | `Clip.source_id`, `Timeline.sources/primary/canvas`, `cue.source_id`, exporter `plan_inputs`+conform 필터+anullsrc, `ensure_primary_source` 자동 마이그레이션 | tests/test_export_integration.py 실제 2소스 인코딩 통과 |
-| 2 재생 스파이크 | pywebview + Range 서버 + `<video>` + 프록시 | 실제 사용 포맷으로 go/no-go |
+| 2 재생 스파이크 ✅ GO (2026-09-12) | `backend/media_server.py`(토큰 기반 Range 서버), `core/media_probe.py`(native/remux/proxy 판정 + ffmpeg 명령), `tools/playback_spike.py` | WebView2 152: mp4·mkv·mov·webm의 h264/hevc(10-bit 포함)/vp9 전부 재생+seek 정확. avi는 remux(h264, 0초)/proxy(mpeg4, NVENC 720p 1.8s/3초분) 후 재생 |
 | 3 웹 UI 이식 | 65개 콜백 인벤토리 체크리스트대로 뷰별 이식 | `main.py`(구) / `main_web.py`(신) 병행, 패리티 후 교체 |
 | 4 멀티소스 UI | 미디어 빈, 드래그 삽입, A/B 프리뷰, 캔버스 설정, 파형 | 사용자 테스트 |
 | 5 마무리 | 불편사항, PyInstaller + web/dist 패키징, VLC 제거, WebView2 체크 | 빌드 |
