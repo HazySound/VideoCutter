@@ -47,8 +47,8 @@ web/       Vite + React + TypeScript + Tailwind + shadcn/radix + zustand + lucid
 
 | 단계 | 내용 | 검증 |
 |---|---|---|
-| 0 안전망 | core 테스트, 버그 4개 수정, app.py 도메인 로직 core 이관, Python 업그레이드 | CTk 앱이 그대로 동작 |
-| 1 멀티소스 core | source_id/sources/캔버스/exporter 멀티입력/cue.source_id/마이그레이션 | 실제 영상 2개 헤드리스 인코딩 |
+| 0 안전망 ✅ (2026-09-12) | core 테스트, 버그 4개 수정, app.py 도메인 로직 core 이관, Python 3.13 | CTk 앱이 그대로 동작 |
+| 1 멀티소스 core ✅ (2026-09-12) | `Clip.source_id`, `Timeline.sources/primary/canvas`, `cue.source_id`, exporter `plan_inputs`+conform 필터+anullsrc, `ensure_primary_source` 자동 마이그레이션 | tests/test_export_integration.py 실제 2소스 인코딩 통과 |
 | 2 재생 스파이크 | pywebview + Range 서버 + `<video>` + 프록시 | 실제 사용 포맷으로 go/no-go |
 | 3 웹 UI 이식 | 65개 콜백 인벤토리 체크리스트대로 뷰별 이식 | `main.py`(구) / `main_web.py`(신) 병행, 패리티 후 교체 |
 | 4 멀티소스 UI | 미디어 빈, 드래그 삽입, A/B 프리뷰, 캔버스 설정, 파형 | 사용자 테스트 |
@@ -57,6 +57,7 @@ web/       Vite + React + TypeScript + Tailwind + shadcn/radix + zustand + lucid
 이 순서인 이유: CTk에 멀티소스를 넣으면 버려질 작업이라 UI는 한 번만 만든다. core 정리를 먼저 해야 웹 백엔드가 얇은 어댑터로 남는다. 재생 호환성이 가장 큰 리스크라 UI 대공사 전에 확인한다.
 
 ## 5단계에서 잡을 불편사항
+- 자르기 후 창을 닫으면 잠깐 멈췄다 닫힘(종료 시 동기 `gsync.backup` + 해시 계산이 원인일 가능성. 웹 전환 후 백그라운드 처리) — 2026-09-12 사용자 보고, 지금은 보류.
 용어 불일치(자르기/구간 추출/세그먼트/추출 목록), 저장 위치 UI 4중복, undo 단위가 저장 디바운스 200ms에 묶임, 자막 선택 중 Delete가 클립 삭제, 편집 탭 음량 조절 없음, 라이브러리→탭 로드 시 기존 세션이 경고 없이 초기화, 인코딩 탭 undo 불가.
 
 ## 원칙

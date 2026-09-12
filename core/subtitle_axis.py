@@ -30,12 +30,20 @@ def src_to_tl(timeline: Optional[Timeline], src_ms: int) -> int:
     return pieces[0][0] if pieces else 0
 
 
+def source_at(timeline: Optional[Timeline], tl_ms: int) -> Optional[str]:
+    """Source key of the clip under a timeline position (for a new cue)."""
+    if timeline is None:
+        return None
+    loc = timeline.locate_source(tl_ms)
+    return loc[0] if loc else None
+
+
 def cue_display_range(timeline: Optional[Timeline], cue: SubtitleCue) -> Optional[Tuple[int, int]]:
     """A cue's span in the edited timeline (first piece start .. last piece end)
     for display/editing, or None if its footage was cut away."""
     if timeline is None:
         return (cue.start_ms, cue.end_ms)
-    pieces = timeline.source_range_to_timeline(cue.start_ms, cue.end_ms)
+    pieces = timeline.source_range_to_timeline(cue.start_ms, cue.end_ms, cue.source_id)
     if not pieces:
         return None
     return (pieces[0][0], pieces[-1][1])
@@ -47,7 +55,7 @@ def overlay_cues(track: SubtitleTrack, timeline: Optional[Timeline]) -> List[dic
     footage was cut away yields nothing."""
     out = []
     for c in track.cues:
-        pieces = (timeline.source_range_to_timeline(c.start_ms, c.end_ms)
+        pieces = (timeline.source_range_to_timeline(c.start_ms, c.end_ms, c.source_id)
                   if timeline else [(c.start_ms, c.end_ms)])
         for ts, te in pieces:
             out.append({"id": c.id, "start": ts, "end": te, "text": c.text,
@@ -61,7 +69,7 @@ def cue_rows(track: SubtitleTrack, timeline: Optional[Timeline]) -> List[dict]:
     "i/n" tag; a cut-away cue falls back to source time at the bottom."""
     rows = []
     for c in track.cues:
-        spans = (timeline.source_range_spans(c.start_ms, c.end_ms)
+        spans = (timeline.source_range_spans(c.start_ms, c.end_ms, c.source_id)
                  if timeline else [(c.start_ms, c.end_ms, c.start_ms, c.end_ms)])
         if not spans:
             rows.append((float("inf"), {
@@ -87,7 +95,7 @@ def track_to_timeline(track: SubtitleTrack, timeline: Timeline) -> SubtitleTrack
     deleted maps to nothing."""
     cues = []
     for c in track.cues:
-        for ts, te in timeline.source_range_to_timeline(c.start_ms, c.end_ms):
+        for ts, te in timeline.source_range_to_timeline(c.start_ms, c.end_ms, c.source_id):
             nc = copy.deepcopy(c)
             nc.start_ms = ts
             nc.end_ms = te

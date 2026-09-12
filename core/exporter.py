@@ -18,9 +18,11 @@ from typing import Callable, List, Optional, Tuple
 
 from imageio_ffmpeg import get_ffmpeg_exe
 
-from core.edit_project import Timeline
+from core.edit_project import Canvas, Timeline
 
 _FFMPEG = get_ffmpeg_exe()
+
+AUDIO_RATE = 48000  # every audio chain is conformed to this when sources are mixed
 
 # Preference order: NVIDIA, Intel, AMD, then CPU. Each entry is
 # (encoder_name, quality_args). Probed once at runtime; first that works wins.
@@ -131,24 +133,91 @@ def _quote_filter_path(p: str) -> str:
     return f"'{p}'"
 
 
+@dataclass
+class InputSpec:
+    """One ffmpeg `-i` input: a source file plus what we know about it."""
+    path: str
+    has_audio: bool
+    width: int = 0
+    height: int = 0
+    fps: float = 0.0
+
+
+def plan_inputs(timeline: Timeline, fallback_path: str,
+                probe_audio: Callable[[str], bool] = None,
+                probe_meta: Callable[[str], tuple] = None) -> Tuple[List[InputSpec], List[int]]:
+    """Distinct input files used by the timeline's clips (in first-use order)
+    and, per clip, the index of its input. Clips whose source is unknown (legacy
+    timelines) use `fallback_path`. Missing metadata is probed once per file."""
+    probe_audio = probe_audio or source_has_audio
+    probe_meta = probe_meta or video_meta_ffmpeg
+    inputs: List[InputSpec] = []
+    by_path = {}
+    clip_idx: List[int] = []
+    for c in timeline.clips:
+        src = timeline.source_of(c)
+        path = src.path if (src is not None and src.path) else fallback_path
+        if path not in by_path:
+            has_audio = src.has_audio if (src is not None and src.has_audio is not None) else None
+            w, h, fps = (src.width, src.height, src.fps) if src is not None else (0, 0, 0.0)
+            if has_audio is None:
+                has_audio = probe_audio(path)
+            if w <= 0 or h <= 0:
+                w, h, pf, _ = probe_meta(path)
+                fps = fps if fps > 0 else pf
+            by_path[path] = len(inputs)
+            inputs.append(InputSpec(path, bool(has_audio), int(w), int(h), float(fps)))
+        clip_idx.append(by_path[path])
+    return inputs, clip_idx
+
+
+def _conform_video(canvas: Canvas) -> str:
+    """Fit any source into the canvas: scale to fit, pad to size, square pixels,
+    constant frame rate — what concat needs from mixed sources."""
+    w, h = canvas.width, canvas.height
+    return (f",scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={canvas.fps:g}")
+
+
 def build_filter_complex(timeline: Timeline, include_audio: bool,
                          ass_path: Optional[str] = None,
                          fonts_dir: Optional[str] = None,
-                         volume: float = 1.0) -> str:
+                         volume: float = 1.0,
+                         inputs: Optional[List[InputSpec]] = None,
+                         clip_inputs: Optional[List[int]] = None,
+                         canvas: Optional[Canvas] = None) -> str:
     """trim each clip to source range, reset PTS, concat in order, then
-    optionally burn an .ass subtitle file and amplify the audio."""
+    optionally burn an .ass subtitle file and amplify the audio.
+
+    Single-source (inputs=None): every clip reads input 0 untouched — the
+    original fast path. Multi-source (inputs given): each clip reads its own
+    input, video is conformed to `canvas`, audio to a common format, and a
+    silent source gets generated silence so concat stays aligned."""
     parts: List[str] = []
     labels: List[str] = []
+    conform = _conform_video(canvas) if (inputs is not None and canvas is not None) else ""
     for i, c in enumerate(timeline.clips):
         s = c.src_in_ms / 1000.0
         e = c.src_out_ms / 1000.0
+        k = clip_inputs[i] if inputs is not None else 0
         parts.append(
-            f"[0:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS[v{i}]"
+            f"[{k}:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS{conform}[v{i}]"
         )
         if include_audio:
-            parts.append(
-                f"[0:a]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS[a{i}]"
-            )
+            if inputs is None:
+                parts.append(
+                    f"[0:a]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS[a{i}]"
+                )
+            elif inputs[k].has_audio:
+                parts.append(
+                    f"[{k}:a]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS,"
+                    f"aformat=sample_rates={AUDIO_RATE}:channel_layouts=stereo[a{i}]"
+                )
+            else:
+                parts.append(
+                    f"anullsrc=channel_layout=stereo:sample_rate={AUDIO_RATE},"
+                    f"atrim=0:{c.duration_ms / 1000.0:.3f}[a{i}]"
+                )
         labels.append(f"[v{i}]")
         if include_audio:
             labels.append(f"[a{i}]")
@@ -173,7 +242,7 @@ def build_filter_complex(timeline: Timeline, include_audio: bool,
 @dataclass
 class ExportRequest:
     timeline: Timeline
-    source_path: str
+    source_path: str  # input for clips whose source is unknown (legacy timelines)
     output_path: str
     lossless: bool = False  # advanced: stream-copy concat (keyframe-snapped)
     ass_path: Optional[str] = None   # burn these subtitles onto the result
@@ -203,15 +272,27 @@ class Exporter:
     def build_command(self, req: ExportRequest,
                       ass_arg: Optional[str] = None,
                       fonts_arg: Optional[str] = None) -> List[str]:
-        include_audio = source_has_audio(req.source_path)
+        inputs, clip_idx = plan_inputs(req.timeline, req.source_path)
+        # One source and no explicit canvas: the original untouched fast path.
+        # Otherwise every clip is conformed to the canvas so concat is legal.
+        multi = len(inputs) > 1 or req.timeline.canvas is not None
+        canvas = None
+        if multi:
+            canvas = req.timeline.effective_canvas()
+            if canvas is None:
+                first = inputs[0]
+                canvas = Canvas(first.width or 1920, first.height or 1080,
+                                first.fps if first.fps > 0 else req.timeline.fps)
+        include_audio = any(i.has_audio for i in inputs)
         enc, qargs = detect_video_encoder()
-        fc = build_filter_complex(req.timeline, include_audio, ass_arg, fonts_arg, req.volume)
-        cmd = [
-            _FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
-            "-i", req.source_path,
-            "-filter_complex", fc,
-            "-map", "[v]",
-        ]
+        fc = build_filter_complex(req.timeline, include_audio, ass_arg, fonts_arg, req.volume,
+                                  inputs=inputs if multi else None,
+                                  clip_inputs=clip_idx if multi else None,
+                                  canvas=canvas)
+        cmd = [_FFMPEG, "-y", "-hide_banner", "-loglevel", "error"]
+        for spec in inputs:
+            cmd += ["-i", spec.path]
+        cmd += ["-filter_complex", fc, "-map", "[v]"]
         if include_audio:
             cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "256k"]
         cmd += ["-c:v", enc, *qargs, "-pix_fmt", "yuv420p"]

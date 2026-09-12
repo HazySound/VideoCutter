@@ -30,7 +30,7 @@ from core.video_player import VideoMeta as PlayerMeta
 from core.segment_store import Segment, SegmentStore, VideoMetaDTO
 from core.thumbnail import generate_thumbnail
 from core.cutter import Cutter, CutJob, CutResult
-from core.edit_project import Timeline
+from core.edit_project import Timeline, Source
 from core.exporter import Exporter, ExportRequest
 from core.backup import create_backup, list_backups, load_backup
 from core.subtitle import SubtitleTrack, to_ass
@@ -902,6 +902,7 @@ class App(ctk.CTk):
         if end <= src:
             end = src + 1000
         cue = self.subtitle_track.add(src, end, "자막")
+        cue.source_id = sax.source_at(self.timeline, self.video_panel.get_edit_playhead_ms())
         self._selected_sub_id = cue.id
         self._persist_subtitles()
         self._load_selected_into_editor()
@@ -1206,8 +1207,7 @@ class App(ctk.CTk):
             return
         if not self._timeline_is_pristine():
             create_backup(self.store.video_id, "timeline", self.timeline.to_dict())
-        m = self.store.video_meta
-        self.timeline = Timeline.whole(m.duration_ms, m.fps)
+        self.timeline = Timeline.for_source(self._primary_source())
         self._after_timeline_changed()
         self.edit_panel.show_idle("초기화됨")
 
@@ -1223,10 +1223,24 @@ class App(ctk.CTk):
             return
         if not self._timeline_is_pristine():
             create_backup(self.store.video_id, "timeline", self.timeline.to_dict())
-        m = self.store.video_meta
-        self.timeline = Timeline.from_dict(data, m.duration_ms, m.fps)
+        self.timeline = self._load_timeline(data)
         self._after_timeline_changed()
         self.edit_panel.show_idle("복원됨")
+
+    def _primary_source(self) -> Source:
+        """This video as the project's primary source (from the loaded meta)."""
+        m = self.store.video_meta
+        return Source(id=self.store.video_id, path=self._current_video_path or m.original_path,
+                      video_id=self.store.video_id, duration_ms=m.duration_ms, fps=m.fps,
+                      width=m.width, height=m.height)
+
+    def _load_timeline(self, data) -> Timeline:
+        """Timeline from a saved/snapshot dict, with this video pinned as the
+        primary source (upgrades pre-multi-source data in place)."""
+        m = self.store.video_meta
+        tl = Timeline.from_dict(data, m.duration_ms, m.fps)
+        tl.ensure_primary_source(self._primary_source())
+        return tl
 
     def _on_reset_segments(self) -> None:
         if self.store is None:
@@ -1309,8 +1323,7 @@ class App(ctk.CTk):
         self._refresh_segments_ui()
 
         # Build the editor timeline (restore saved, else the whole video).
-        self.timeline = Timeline.from_dict(
-            self.store.timeline_data, meta.duration_ms, meta.fps)
+        self.timeline = self._load_timeline(self.store.timeline_data)
         self.store.timeline_data = self.timeline.to_dict()
         self.video_panel.set_edit_timeline(self.timeline)
         self._refresh_edit_summary()
@@ -2097,8 +2110,7 @@ class App(ctk.CTk):
         snap = copy.deepcopy(snap)
         self._suppress_snapshot = True
         try:
-            m = self.store.video_meta
-            self.timeline = Timeline.from_dict(snap["timeline"], m.duration_ms, m.fps)
+            self.timeline = self._load_timeline(snap["timeline"])
             self.store.timeline_data = self.timeline.to_dict()
 
             self.subtitle_track = SubtitleTrack.from_dict(snap["subtitles"])

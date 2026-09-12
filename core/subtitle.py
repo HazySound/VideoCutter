@@ -89,6 +89,9 @@ class SubtitleCue:
     # This cue's base ("box") style: text base + box-level props. None => use
     # the track's global style. Per-character runs override on top of this.
     box_style: Optional[dict] = None
+    # Which source video the (source-time) start/end refer to. None => the
+    # timeline's primary source (all pre-multi-source cues).
+    source_id: Optional[str] = None
 
     def runs(self):
         """[(text, override_or_None), ...] covering the full text."""
@@ -110,6 +113,7 @@ class SubtitleCue:
             y=d.get("y"),
             spans=d.get("spans"),
             box_style=d.get("box_style"),
+            source_id=d.get("source_id") or None,
         )
 
 
