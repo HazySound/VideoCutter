@@ -9,6 +9,9 @@ import type { ExportService } from './exportService'
 import type { FontLibrary } from './fonts'
 import { runFfmpeg } from './ffmpeg'
 import type { MediaLibrary } from './media'
+import type { DriveService } from './driveService'
+import type { GoogleAuth } from './googleAuth'
+import { findOldDataDir, importOldVideos, readOldGoogleToken, readOldSettings } from './oldData'
 import { projectDir } from './projectFile'
 import type { ProjectSession } from './session'
 import type { SettingsStore } from './settings'
@@ -23,6 +26,8 @@ export interface ApiDeps {
   applyUiScale: (scale: number) => void
   exporter: ExportService
   fonts: FontLibrary
+  auth: GoogleAuth
+  drive: DriveService
   getWindow: () => BrowserWindow | null
 }
 
@@ -39,7 +44,7 @@ export function presentProject(session: ProjectSession, media: MediaLibrary): Pr
   return { ...view, thumbnails }
 }
 
-export function createApi({ dataDir, session, media, settings, exporter, fonts, getWindow, applyUiScale }: ApiDeps): Api {
+export function createApi({ dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow, applyUiScale }: ApiDeps): Api {
   const present = (): ProjectView | null => presentProject(session, media)
   /** Run an edit, then answer with the fresh project. */
   const edit = async (change: () => unknown): Promise<ProjectView | null> => {
@@ -81,6 +86,28 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
     },
     openVideo,
     closeVideo: async () => session.close(),
+    importOldData: async () => {
+      const win = getWindow()
+      if (!win) return null
+      // an open project would write its own state back over what was just copied
+      if (session.current) return { ok: false, error: '열어 둔 영상을 닫은 뒤에 가져올 수 있습니다.' }
+      const picked = await dialog.showOpenDialog(win, {
+        title: '기존 VideoCutter 프로그램이 있는 폴더 선택',
+        properties: ['openDirectory'],
+      })
+      if (picked.canceled || !picked.filePaths[0]) return null
+      const oldDataDir = findOldDataDir(picked.filePaths[0])
+      if (!oldDataDir) return { ok: false, error: '이 폴더에서 기존 프로그램의 작업 기록(data 폴더)을 찾지 못했습니다.' }
+      try {
+        const counts = importOldVideos(oldDataDir, dataDir)
+        const token = readOldGoogleToken(oldDataDir)
+        const driveLinked = !!token && auth.adopt(token)
+        if (driveLinked) drive.refresh()
+        return { ok: true, ...counts, settings: settings.update(readOldSettings(oldDataDir)), driveLinked }
+      } catch (e) {
+        return { ok: false, error: `가져오지 못했습니다: ${e instanceof Error ? e.message : e}` }
+      }
+    },
 
     mediaUrl: async (sourceId) => {
       const source = session.current && findSource(session.current.timeline, sourceId)
@@ -147,6 +174,15 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
     exportSegments: (ids, options) => exporter.exportSegments(ids, options),
     exportTimeline: (options) => exporter.exportTimeline(options),
     cancelExport: async () => exporter.cancel(),
+
+    driveStatus: async () => drive.status(),
+    driveLogin: () => drive.login(),
+    driveCancelLogin: async () => drive.cancelLogin(),
+    driveLogout: async () => drive.logout(),
+    driveVersions: () => drive.versions(),
+    driveBackupNow: () => drive.backupNow(),
+    driveRestore: (name) => drive.restore(name),
+    driveMakeCurrent: (name) => drive.makeCurrent(name),
 
     getSettings: async () => settings.get(),
     updateSettings: async (change) => {

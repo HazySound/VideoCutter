@@ -66,18 +66,21 @@ export default function App() {
   useEffect(() => document.documentElement.style.setProperty('--zoom', String(uiScale)), [uiScale])
 
   useEffect(() => {
-    const { setProject, setStatus, setProgress, loadSettings, loadFonts } = useStore.getState()
+    const { setProject, setStatus, setProgress, setDrive, loadSettings, loadFonts } = useStore.getState()
     void api.getProject().then(setProject)
     void loadSettings()
     void loadFonts()
     const offStatus = onEvent('status', setStatus)
     const offProgress = onEvent('progress', setProgress)
     const offProject = onEvent('project', setProject)
+    void api.driveStatus().then(setDrive)
+    const offDrive = onEvent('drive', setDrive)
     window.addEventListener('keydown', onKeyDown)
     return () => {
       offStatus()
       offProgress()
       offProject()
+      offDrive()
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [])

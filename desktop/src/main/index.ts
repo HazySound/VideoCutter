@@ -1,16 +1,22 @@
 /** App entry point: one window, the project session behind it, and the IPC that joins them. */
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { IPC_CALL, IPC_EVENT, type AppEvents } from '../shared/api'
 import { createApi, presentProject } from './api'
+import { DriveService } from './driveService'
+import { DriveSync } from './driveSync'
 import { ExportService } from './exportService'
 import { probe } from './ffmpeg'
 import { FontLibrary } from './fonts'
+import { GoogleAuth, readOAuthClient, type TokenStore } from './googleAuth'
+import { AppDataFolder } from './googleDrive'
 import { JobRunner, type CpuQuestion } from './jobs'
 import { MediaLibrary, registerMediaScheme } from './media'
 import { ProjectSession } from './session'
 import { SettingsStore } from './settings'
 import { computeVideoId } from './videoId'
+import { loadWindowState, rememberWindowState } from './windowState'
 
 // Window chrome colours (match --color-bg / --color-ink in the renderer's theme).
 const CHROME_BG = '#f6f1e7'
@@ -62,9 +68,13 @@ async function confirmCpu(q: CpuQuestion): Promise<boolean> {
   return picked.response === 0
 }
 
+const MIN_SIZE = { width: 1080, height: 680 }
+
 function createWindow(uiScale: () => number): void {
+  const statePath = join(app.getPath('userData'), 'window.json')
+  const saved = loadWindowState(statePath, MIN_SIZE)
   const win = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 1080, minHeight: 680,
+    width: 1480, height: 920, ...saved?.bounds, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
     show: false,
     backgroundColor: CHROME_BG,
     titleBarStyle: 'hidden',
@@ -72,6 +82,8 @@ function createWindow(uiScale: () => number): void {
     webPreferences: { preload: join(__dirname, '../preload/index.js') },
   })
   mainWindow = win
+  if (saved?.maximized) win.maximize()
+  rememberWindowState(win, statePath)
   win.once('ready-to-show', () => win.show())
   win.webContents.on('did-finish-load', () => applyUiScale(uiScale()))
   win.on('closed', () => (mainWindow = null))
@@ -110,16 +122,46 @@ if (!app.requestSingleInstanceLock()) {
       (progress) => emit('progress', progress),
       () => emit('project', presentProject(session, media)), confirmCpu)
 
-    const api = createApi({ dataDir, session, media, settings, exporter, fonts, getWindow: () => mainWindow, applyUiScale }) as unknown as
+    // Google Drive backup. The sign-in is kept encrypted for this Windows user, outside the synced data.
+    const tokenPath = join(app.getPath('userData'), 'google_token.bin')
+    const tokenStore: TokenStore = {
+      load: () => {
+        try {
+          return safeStorage.decryptString(readFileSync(tokenPath)) || null
+        } catch {
+          return null
+        }
+      },
+      save: (token) => (token ? writeFileSync(tokenPath, safeStorage.encryptString(token)) : rmSync(tokenPath, { force: true })),
+    }
+    const auth = new GoogleAuth(readOAuthClient(join(app.getAppPath(), 'resources', 'google_oauth.json')), tokenStore,
+      (url) => void shell.openExternal(url))
+    const drive = new DriveService(auth, new DriveSync(dataDir, new AppDataFolder(() => auth.accessToken())), {
+      flush: () => session.flush(),
+      reload: async () => {
+        await session.reload()
+        emit('project', presentProject(session, media))
+      },
+      changed: (status) => emit('drive', status),
+    })
+    drive.start()
+
+    const api = createApi({ dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow: () => mainWindow, applyUiScale }) as unknown as
       Record<string, (...args: unknown[]) => unknown>
     ipcMain.handle(IPC_CALL, (_event, method: string, args: unknown[]) => {
       if (!Object.hasOwn(api, method)) throw new Error(`unknown api method: ${method}`)
       return api[method](...args)
     })
 
-    app.on('before-quit', () => {
+    let backedUp = false
+    app.on('before-quit', (event) => {
       exporter.cancel()
       session.flush()
+      if (backedUp) return
+      // one last backup to Drive, then really quit
+      event.preventDefault()
+      backedUp = true
+      void drive.backupOnQuit().finally(() => app.quit())
     })
     createWindow(() => settings.get().uiScale)
   })

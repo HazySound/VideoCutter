@@ -9,7 +9,7 @@ import { sourceRangeOnTimeline, sourceTimeOnTimeline, timelineRangeToSource } fr
 import { locate, sourceKey, totalDuration, type Timeline } from '../../core/timeline'
 import { FONT_FAMILY, type SubtitleStyle, type TextSpan } from '../../core/subtitle'
 import type {
-  BackupKind, CueRetime, FontEntry, JobProgress, JobResult, OpenResult, ProjectView, Settings,
+  BackupKind, CueRetime, FontEntry, DriveStatus, JobProgress, JobResult, OpenResult, ProjectView, Settings,
 } from '../../shared/api'
 import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../../shared/api'
 import { api } from './lib/api'
@@ -94,6 +94,9 @@ interface State {
   fonts: FontEntry[]
   /** the running export, if any */
   progress: JobProgress | null
+  /** the Google Drive backup's state (null until first heard) */
+  drive: DriveStatus | null
+  setDrive: (status: DriveStatus) => void
   notice: Notice | null
 
   setProject: (p: ProjectView | null) => void
@@ -155,6 +158,8 @@ interface State {
   saveSubtitleFile: () => Promise<void>
   loadFonts: () => Promise<void>
 
+  /** Copy the old program's work history and settings into this version. */
+  importOldData: () => Promise<void>
   /** Read a subtitle file as the file-subtitle layer (replacing the one there). */
   importSubtitleFile: () => Promise<void>
   setFileDraft: (style: Partial<SubtitleStyle> | null) => void
@@ -284,6 +289,8 @@ export const useStore = create<State>((set, get) => {
     fonts: [],
     unchecked: [],
     progress: null,
+    drive: null,
+    setDrive: (status) => set({ drive: status }),
     notice: null,
 
     setProject: apply,
@@ -458,6 +465,20 @@ export const useStore = create<State>((set, get) => {
     setFileDraft: (style) => set({ fileDraft: style }),
     setFileStyle: (change) => edit(() => api.setFileStyle(change)),
     setFileSubtitlesOn: (on) => edit(() => api.setFileSubtitlesOn(on)),
+    importOldData: async () => {
+      const result = await api.importOldData()
+      if (!result) return
+      if (!result.ok) {
+        set({ status: result.error })
+        return
+      }
+      const kept = result.kept > 0 ? ` (이 버전의 작업이 더 최신인 ${result.kept}개는 그대로 둠)` : ''
+      const drive = result.driveLinked ? ' 구글 드라이브 로그인도 그대로 이어받았습니다.' : ''
+      set({
+        settings: result.settings,
+        status: `기존 작업 기록을 가져왔습니다: 영상 ${result.imported}개${kept}.${drive} 그 영상을 열면 이어서 작업할 수 있습니다.`,
+      })
+    },
     setVolume: (times) => set({ volume: Math.max(1, Math.min(4, Math.round(times * 10) / 10)) }),
 
     exportSegments: async () => {

@@ -134,6 +134,19 @@ export class ProjectSession {
     return this.view()!
   }
 
+  /**
+   * The project's files were replaced from outside (a restored backup): drop
+   * what is in memory WITHOUT saving it and read the video's project again.
+   */
+  async reload(): Promise<void> {
+    const path = this.project?.videoPath
+    if (!path) return
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    this.project = null
+    await this.open(path)
+  }
+
   /** Save and forget the open project. */
   close(): void {
     this.flush()

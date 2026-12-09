@@ -246,3 +246,17 @@ test('imported subtitles: a file beside the video is picked up, a new file repla
   expect(again.fileSubtitles.cues.map((c) => c.text)).toEqual(['하나', '둘'])
   expect(again).toMatchObject({ fileSubtitlesOn: false, fileSubtitleName: '다른 자막.ass' })
 })
+
+test('reload drops what is in memory and reads the project the files now hold', async () => {
+  const s = newSession()
+  await s.open(video)
+  s.split(1000)
+  s.flush()
+  // a backup is restored over the file while the video is open…
+  const restored = { ...saved(), timeline: undefined, undo: undefined }
+  writeFileSync(projectPath(join(dir, 'data'), ID), JSON.stringify(restored))
+  s.split(2000) // …with an edit still waiting to be saved, which must not be written over it
+  await s.reload()
+  expect(s.view()!.timeline.clips).toHaveLength(1)
+  expect(saved().timeline.clips).toHaveLength(1)
+})

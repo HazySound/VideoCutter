@@ -145,6 +145,14 @@ export default function Stage() {
                     <FolderOpen size={18} />
                     영상 열기
                   </motion.button>
+                  <button
+                    type="button"
+                    title="예전 VideoCutter 프로그램 폴더를 고르면, 영상마다 해 둔 편집·추출 목록·자막과 저장 위치 설정을 이 프로그램으로 복사합니다. 예전 폴더는 그대로 남습니다."
+                    onClick={() => void useStore.getState().importOldData()}
+                    className="mt-3 text-paper/60 underline underline-offset-4 transition-colors hover:text-paper"
+                  >
+                    예전 프로그램의 작업 기록 가져오기
+                  </button>
                 </div>
               </motion.div>
             )}

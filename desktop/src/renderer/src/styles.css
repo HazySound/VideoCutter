@@ -32,6 +32,7 @@
   --color-ink-3: #a99d8b;
   --color-accent: #4f7f6c;
   --color-accent-soft: #dbe8df;
+  --color-on: #3fa56c;
   --color-danger: #b5604f;
   --color-danger-soft: #f3ddd6;
   --color-mat: #2c2723;
@@ -91,6 +92,13 @@ button:focus-visible, [tabindex]:focus-visible {
   100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
 }
 .just-added { animation: just-added 1.8s ease-out; }
+
+/* the "backup is on" cloud: a glow that breathes around its shape */
+@keyframes live-cloud {
+  0%, 100% { filter: drop-shadow(0 0 0 transparent); }
+  50% { filter: drop-shadow(0 0 5px var(--color-on)); }
+}
+.live-cloud { animation: live-cloud 2.4s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

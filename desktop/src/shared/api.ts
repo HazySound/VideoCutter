@@ -78,6 +78,11 @@ export interface FontEntry {
 /** A subtitle file was read as the file-subtitle layer. */
 export type ImportResult = { ok: true; project: ProjectView; name: string; count: number } | { ok: false; error: string }
 
+export type OldDataResult =
+  /** imported = videos brought over; kept = videos whose work here was newer, left alone; driveLinked = its Google sign-in came along */
+  | { ok: true; imported: number; kept: number; settings: Settings; driveLinked: boolean }
+  | { ok: false; error: string }
+
 /** Choices made for one export. */
 export interface ExportOptions {
   /** burn the hand-made subtitles in (extract-list exports only; the whole-edit export always does) */
@@ -137,6 +142,11 @@ export interface Api {
   getProject(): Edit
   /** Show the open-file dialog, then load the chosen video. null = cancelled. */
   openVideoDialog(): Promise<OpenResult | null>
+  /**
+   * Pick the old (Python) program's folder and copy its work history and
+   * settings into this version. Only while no video is open. null = cancelled.
+   */
+  importOldData(): Promise<OldDataResult | null>
   openVideo(path: string): Promise<OpenResult>
   /** Save and close the open video. */
   closeVideo(): Promise<void>
@@ -192,12 +202,47 @@ export interface Api {
   exportTimeline(options?: ExportOptions): Promise<JobResult>
   cancelExport(): Promise<void>
 
+  driveStatus(): Promise<DriveStatus>
+  /** Open the browser to sign in to Google; resolves when that is over (either way). */
+  driveLogin(): Promise<DriveStatus>
+  driveCancelLogin(): Promise<void>
+  driveLogout(): Promise<DriveStatus>
+  /** The backup history, newest first. */
+  driveVersions(): Promise<DriveVersion[]>
+  /** 'unchanged' = nothing new since the last backup. */
+  driveBackupNow(): Promise<'done' | 'unchanged' | 'failed'>
+  /** Replace the work history with a version (what is here is kept as a version first). */
+  driveRestore(name: string): Promise<boolean>
+  /** Make a version what every PC follows. */
+  driveMakeCurrent(name: string): Promise<boolean>
+
   getSettings(): Promise<Settings>
   updateSettings(change: Partial<Settings>): Promise<Settings>
   /** Folder picker for `outputDir`. Returns the (possibly unchanged) settings. */
   chooseOutputDir(): Promise<Settings>
   /** Open the folder exports currently go to in Explorer. */
   openOutputDir(): Promise<void>
+}
+
+/** Where the Google Drive backup stands. */
+export interface DriveStatus {
+  /** false = this copy of the app has no Google sign-in set up, so the feature is unavailable */
+  configured: boolean
+  /** signed in */
+  linked: boolean
+  /** what is running now ('sync' = taking newer work from Drive) */
+  busy: 'login' | 'backup' | 'restore' | 'sync' | null
+  /** when the work here last matched the copy on Drive (ISO); null = never / signed out */
+  lastBackupAt: string | null
+  /** why the last operation failed (cleared when the next one starts) */
+  problem: string | null
+}
+
+/** One entry of the backup history on Drive. */
+export interface DriveVersion {
+  name: string
+  /** when it was made (ISO) */
+  time: string
 }
 
 /** Messages pushed from the main process to the window. */
@@ -208,6 +253,8 @@ export interface AppEvents {
   progress: JobProgress | null
   /** The project changed outside a direct call (e.g. an export recorded a cut). */
   project: ProjectView | null
+  /** The Google Drive backup's state changed. */
+  drive: DriveStatus
 }
 
 /** What the preload script puts on `window.bridge`. */

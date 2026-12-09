@@ -2,6 +2,7 @@ import { AArrowDown, AArrowUp, FolderOpen, Redo2, Scissors, Undo2, X } from 'luc
 import { UI_SCALE_MAX, UI_SCALE_MIN } from '../../../shared/api'
 import { useStore } from '../store'
 import Button from './Button'
+import DriveButton from './DriveButton'
 
 const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path
 
@@ -46,6 +47,8 @@ export default function TitleBar() {
         </div>
       )}
       <div className="ml-auto flex shrink-0 items-center pl-2">
+        <DriveButton />
+        <span className="mx-1 h-4 w-px bg-line" />
         <Button label="화면 글씨 작게" shortcut="Ctrl+-" disabled={scale <= UI_SCALE_MIN} onClick={() => stepUiScale(-1)}>
           <AArrowDown size={17} />
         </Button>
