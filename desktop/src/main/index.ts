@@ -1,0 +1,128 @@
+/** App entry point: one window, the project session behind it, and the IPC that joins them. */
+import { join } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { IPC_CALL, IPC_EVENT, type AppEvents } from '../shared/api'
+import { createApi, presentProject } from './api'
+import { ExportService } from './exportService'
+import { probe } from './ffmpeg'
+import { FontLibrary } from './fonts'
+import { JobRunner, type CpuQuestion } from './jobs'
+import { MediaLibrary, registerMediaScheme } from './media'
+import { ProjectSession } from './session'
+import { SettingsStore } from './settings'
+import { computeVideoId } from './videoId'
+
+// Window chrome colours (match --color-bg / --color-ink in the renderer's theme).
+const CHROME_BG = '#f6f1e7'
+const CHROME_INK = '#3d362d'
+const TITLEBAR_HEIGHT = 41 // = the h-11 header in TitleBar.tsx (2.75rem of 15px)
+
+let mainWindow: BrowserWindow | null = null
+
+function emit<E extends keyof AppEvents>(event: E, payload: AppEvents[E]): void {
+  mainWindow?.webContents.send(IPC_EVENT, event, payload)
+}
+
+/** The whole window larger or smaller; the OS window buttons follow the title bar's height. */
+function applyUiScale(scale: number): void {
+  mainWindow?.webContents.setZoomFactor(scale)
+  mainWindow?.setTitleBarOverlay({ height: Math.round(TITLEBAR_HEIGHT * scale) })
+}
+
+/** "약 3분" — a rough time for a question, never exact */
+function roughTime(ms: number | null): string {
+  if (ms === null) return '알 수 없음'
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 1) return '1분 이내'
+  return minutes < 60 ? `약 ${minutes}분` : `약 ${Math.floor(minutes / 60)}시간 ${minutes % 60}분`
+}
+
+/** Encoding on the CPU is slow: never start it without asking. */
+async function confirmCpu(q: CpuQuestion): Promise<boolean> {
+  if (!mainWindow) return false
+  const picked = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: 'CPU로 인코딩',
+    message: q.reason === 'failed'
+      ? '지금 그래픽카드로는 이 영상을 정상적으로 인코딩해 내보낼 수 없습니다.'
+      : '이 PC에서 쓸 수 있는 그래픽카드 인코더를 찾지 못했습니다.',
+    detail: [
+      '대신 CPU로 인코딩할 수 있습니다. 결과물은 같지만 시간이 더 걸립니다.',
+      '',
+      `대상: ${q.title}${q.count > 1 ? ` 외 ${q.count - 1}개` : ''}`,
+      `예상 시간: ${roughTime(q.etaMs)}`,
+      '',
+      'CPU로 진행할까요?',
+    ].join('\n'),
+    buttons: ['예, CPU로 진행', '아니요'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  return picked.response === 0
+}
+
+function createWindow(uiScale: () => number): void {
+  const win = new BrowserWindow({
+    width: 1480, height: 920, minWidth: 1080, minHeight: 680,
+    show: false,
+    backgroundColor: CHROME_BG,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: CHROME_BG, symbolColor: CHROME_INK, height: TITLEBAR_HEIGHT },
+    webPreferences: { preload: join(__dirname, '../preload/index.js') },
+  })
+  mainWindow = win
+  win.once('ready-to-show', () => win.show())
+  win.webContents.on('did-finish-load', () => applyUiScale(uiScale()))
+  win.on('closed', () => (mainWindow = null))
+  // Links open in the real browser, never inside the app window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+registerMediaScheme()
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore()
+    mainWindow?.focus()
+  })
+
+  void app.whenReady().then(() => {
+    // VC_DATA_DIR lets development point at an existing data folder.
+    const dataDir = process.env.VC_DATA_DIR || join(app.getPath('userData'), 'data')
+    const session = new ProjectSession({ dataDir, probe, videoId: computeVideoId })
+    const media = new MediaLibrary(join(dataDir, 'proxy'), (text) => emit('status', text))
+    media.serve()
+
+    const settings = new SettingsStore(join(dataDir, 'settings.json'), {
+      outputDir: join(app.getPath('videos'), 'VideoCutter'), saveToSource: false, preciseCut: true, snap: true, uiScale: 1,
+    })
+    // (packaging note: resources/fonts must ship as real files — libass reads them from disk)
+    const fonts = new FontLibrary(join(app.getAppPath(), 'resources', 'fonts'), join(app.getPath('userData'), 'fonts'))
+    const exporter = new ExportService(session, settings, new JobRunner(), fonts,
+      (progress) => emit('progress', progress),
+      () => emit('project', presentProject(session, media)), confirmCpu)
+
+    const api = createApi({ dataDir, session, media, settings, exporter, fonts, getWindow: () => mainWindow, applyUiScale }) as unknown as
+      Record<string, (...args: unknown[]) => unknown>
+    ipcMain.handle(IPC_CALL, (_event, method: string, args: unknown[]) => {
+      if (!Object.hasOwn(api, method)) throw new Error(`unknown api method: ${method}`)
+      return api[method](...args)
+    })
+
+    app.on('before-quit', () => {
+      exporter.cancel()
+      session.flush()
+    })
+    createWindow(() => settings.get().uiScale)
+  })
+
+  app.on('window-all-closed', () => app.quit())
+}
