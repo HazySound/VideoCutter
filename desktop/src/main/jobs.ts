@@ -88,7 +88,10 @@ export class JobRunner {
               // no graphics card at all: the whole batch goes to the CPU. One refused file: only that one (for now).
               const rest = n === 0 ? tasks.slice(index).filter((t) => t.usesCpu) : [task]
               const speed = await this.cpuSpeed({ ...task, args: attempt.args })
-              if (this.cancelled) break
+              if (this.cancelled) {
+                error = CANCELLED
+                break
+              }
               cpuAllowed = await confirmCpu({
                 reason: n === 0 ? 'none' : 'failed', title: task.title, count: rest.length,
                 etaMs: speed === null ? null : rest.reduce((sum, t) => sum + t.durationMs, 0) * speed,

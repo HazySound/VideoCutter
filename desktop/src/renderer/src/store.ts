@@ -14,7 +14,6 @@ import type {
 import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../../shared/api'
 import { api } from './lib/api'
 
-/** A result message shown until dismissed (after an export). */
 /** Values a cue shows while it is being dragged / a slider is moving — saved only on release. */
 export interface CueDraft {
   id: string
@@ -23,6 +22,7 @@ export interface CueDraft {
   style?: Partial<SubtitleStyle>
 }
 
+/** A result message shown until dismissed (after an export). */
 export interface Notice {
   tone: 'ok' | 'warn'
   title: string
@@ -266,9 +266,17 @@ export const useStore = create<State>((set, get) => {
     set({ marks: next, status: '' })
     return at
   }
+  /** between pressing an export button and its first progress report (planning takes a moment) */
+  let starting = false
   const runExport = async (call: () => Promise<JobResult>, what: string): Promise<void> => {
-    set({ playing: false, notice: null })
-    set({ notice: noticeFor(await call(), what) })
+    if (starting || get().progress) return
+    starting = true
+    set({ playing: false, notice: null, status: `${what} 준비 중…` })
+    try {
+      set({ notice: noticeFor(await call(), what), status: '' })
+    } finally {
+      starting = false
+    }
   }
 
   return {
@@ -479,6 +487,7 @@ export const useStore = create<State>((set, get) => {
       }
       const kept = result.kept > 0 ? ` (이 버전의 작업이 더 최신인 ${result.kept}개는 그대로 둠)` : ''
       const drive = result.driveLinked ? ' 구글 드라이브 로그인도 그대로 이어받았습니다.' : ''
+      void get().loadFonts()
       set({
         settings: result.settings,
         status: `기존 작업 기록을 가져왔습니다: 영상 ${result.imported}개${kept}.${drive} 그 영상을 열면 이어서 작업할 수 있습니다.`,

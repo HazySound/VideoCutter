@@ -42,7 +42,8 @@ export function importOldVideos(oldDataDir: string, dataDir: string): { imported
     const to = join(dataDir, name)
     const mine = join(to, INFO)
     if (existsSync(mine)) {
-      if (statSync(mine).mtimeMs >= statSync(join(from, INFO)).mtimeMs) {
+      // (just opening a video here writes its file: that alone is not work worth keeping)
+      if (holdsWork(mine) && statSync(mine).mtimeMs >= statSync(join(from, INFO)).mtimeMs) {
         kept++
         continue
       }
@@ -53,6 +54,19 @@ export function importOldVideos(oldDataDir: string, dataDir: string): { imported
     imported++
   }
   return { imported, kept }
+}
+
+/** Has anything been done to this video (cut, extract list, subtitles, exports)? Unreadable counts as yes. */
+function holdsWork(infoPath: string): boolean {
+  try {
+    const file = JSON.parse(readFileSync(infoPath, 'utf-8')) as Record<string, unknown>
+    const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0)
+    const clips = count((file.timeline as { clips?: unknown } | null)?.clips)
+    const cues = count((file.subtitles as { cues?: unknown } | null)?.cues)
+    return clips > 1 || cues > 0 || count(file.segments) > 0 || count(file.cut_history) > 0
+  } catch {
+    return true
+  }
 }
 
 /** (fs.cpSync crashes the process on Korean paths in some Node versions, hence by hand.) */

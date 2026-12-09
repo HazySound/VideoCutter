@@ -50,7 +50,13 @@ export interface Settings {
   snap: boolean
   /** how large the whole window is drawn (1 = normal) */
   uiScale: number
+  /** width of the right-hand panel (subtitles / extract list), in rem */
+  panelWidth: number
 }
+
+export const PANEL_WIDTH = 23
+export const PANEL_WIDTH_MIN = 18
+export const PANEL_WIDTH_MAX = 42
 
 export const UI_SCALE_MIN = 0.8
 export const UI_SCALE_MAX = 1.4
@@ -151,7 +157,7 @@ export interface Api {
   /** Save and close the open video. */
   closeVideo(): Promise<void>
   /** A URL the <video> element can play for this source (converted copy if needed). */
-  mediaUrl(sourceId: string): Promise<MediaUrlResult>
+  mediaUrl(sourceId: string, forceConvert?: boolean): Promise<MediaUrlResult>
 
   split(timelineMs: number): Edit
   deleteClip(clipId: string): Edit
@@ -226,7 +232,10 @@ export interface Api {
   /** Folder picker for `outputDir`. Returns the (possibly unchanged) settings. */
   chooseOutputDir(): Promise<Settings>
   /** Open the folder exports currently go to in Explorer. */
-  openOutputDir(): Promise<void>
+  /** null = opened; else why not */
+  openOutputDir(): Promise<string | null>
+  /** Open the folder where the user can put font files of their own. */
+  openFontsDir(): Promise<void>
 }
 
 /** Where the Google Drive backup stands. */

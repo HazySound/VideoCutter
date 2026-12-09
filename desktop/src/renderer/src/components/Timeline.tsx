@@ -3,9 +3,10 @@ import { ContextMenu } from 'radix-ui'
 import { ListPlus, Magnet, Scissors, Trash2, X } from 'lucide-react'
 import { trackPieces } from '../../../core/subtitleAxis'
 import { clipDuration, clipStart, totalDuration } from '../../../core/timeline'
-import { formatClock, formatShort, parseTime } from '../../../core/time'
+import { formatClock, formatShort } from '../../../core/time'
 import { canCommitMarks, marksOnTimeline, useStore } from '../store'
 import Button from './Button'
+import { TimeField } from './controls'
 import { sourceColor } from './Sidebar'
 
 /*
@@ -35,7 +36,7 @@ const GAP = 3
 const SNAP_PX = 10
 const DRAG_PX = 6
 const MAX_ZOOM = 80
-const TICK_STEPS = [100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000]
+const TICK_STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000]
 
 type Drag =
   | { kind: 'scrub' }
@@ -195,7 +196,7 @@ export default function Timeline() {
       g.fillRect(x, RULER_H - 7, 1, 7)
       for (let k = 1; k < 5; k++) g.fillRect(Math.round(msToX(t + (step / 5) * k)), RULER_H - 3, 1, 3)
       g.fillStyle = ink2
-      g.fillText(formatShort(t), x + 4, RULER_H - 9)
+      g.fillText(step < 1000 ? formatClock(t) : formatShort(t), x + 4, RULER_H - 9)
     }
     g.fillStyle = line
     g.fillRect(0, RULER_H, width, 1)
@@ -492,53 +493,5 @@ export default function Timeline() {
         </div>
       )}
     </div>
-  )
-}
-
-/**
- * A time on the timeline (a range mark, a subtitle's start or end), editable by typing (SS, MM:SS.mmm, HH:MM:SS.mmm). Applies
- * on Enter or when focus leaves; text that isn't a time, or a refused time, goes
- * back to the current value. Esc abandons the edit.
- */
-export function TimeField({ label, value, disabled, onCommit }: {
-  label: string
-  /** timeline ms; null = not set */
-  value: number | null
-  disabled: boolean
-  onCommit: (ms: number) => boolean
-}) {
-  const current = value === null ? '' : formatClock(value)
-  /** null = not being edited */
-  const [draft, setDraft] = useState<string | null>(null)
-  const abandoned = useRef(false)
-
-  const finish = (): void => {
-    const text = draft
-    setDraft(null)
-    if (abandoned.current) {
-      abandoned.current = false
-      return
-    }
-    if (text === null || text.trim() === '' || text === current) return
-    const ms = parseTime(text)
-    if (ms !== null) onCommit(ms)
-  }
-
-  return (
-    <input
-      aria-label={label}
-      title={`${label} (직접 입력 가능)`}
-      placeholder="—"
-      disabled={disabled}
-      value={draft ?? current}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={finish}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') abandoned.current = true
-        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
-      }}
-      className="tnum h-7 w-[6.2rem] rounded-md border border-line bg-white px-1 text-center outline-none focus:border-accent disabled:opacity-40"
-    />
   )
 }

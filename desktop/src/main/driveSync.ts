@@ -141,9 +141,11 @@ export class DriveSync {
     if (hash === this.meta().synced_hash) return 'unchanged'
     const data = this.bundle()
     await this.remote.upload(CURRENT, data)
+    // remembered right away: if the rest is cut short (quitting, the network), the next start
+    // must not mistake this PC's own upload for another PC's newer work and pull it back
+    this.setMeta({ synced_hash: hash, synced_modtime: (await this.remote.list()).get(CURRENT) })
     await this.remote.upload(this.versionName(), data)
     for (const old of (await this.listVersions()).slice(KEEP_VERSIONS)) await this.remote.delete(old.name).catch(() => {})
-    this.setMeta({ synced_hash: hash, synced_modtime: (await this.remote.list()).get(CURRENT) })
     return 'done'
   }
 

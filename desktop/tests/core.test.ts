@@ -132,6 +132,10 @@ test('media: ffmpeg report parsing and playback plan', () => {
   const a = parseFfmpegReport('.MP4', H264_MP4)
   expect(a).toEqual({ container: 'mp4', vcodec: 'h264', pixFmt: 'yuv420p', acodec: 'aac', width: 1920, height: 1080, fps: 29.97, durationMs: 62500 })
   expect(playbackPlan(a)).toBe('native')
+  // a phone video shot upright: stored 1920x1080 with a note to turn it, shown 1080x1920
+  const upright = parseFfmpegReport('mov', `${H264_MP4}
+      displaymatrix: rotation of -90.00 degrees`)
+  expect([upright.width, upright.height]).toEqual([1080, 1920])
   const b = parseFfmpegReport('avi', MPEG4_AVI)
   expect([b.vcodec, b.acodec]).toEqual(['mpeg4', 'mp3'])
   expect(playbackPlan(b)).toBe('proxy')
@@ -171,7 +175,8 @@ test('filter: audio, subtitles and volume', async () => {
   const plan = await singlePlan(middleDeleted())
   const plain = buildFilterComplex(middleDeleted(), plan, { includeAudio: true })
   expect(plain).toContain('[0:v]trim=start=0.000:end=1.000')
-  expect(plain).toContain('[0:a]atrim=start=2.000:end=3.000')
+  // the second clip reads its own input, opened where that clip starts
+  expect(plain).toContain('[1:a]atrim=start=0.000:end=1.000')
   expect(plain.endsWith('[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]')).toBe(true)
 
   const full = buildFilterComplex(middleDeleted(), plan, { includeAudio: true, assPath: 'C:\\t mp\\subs.ass', fontsDir: 'fonts', volume: 2 })
@@ -208,15 +213,17 @@ test('filter: two sources are conformed to the canvas; a silent source gets sile
   ])
 })
 
-test('filter: unknown inputs are probed once per file', async () => {
+test('filter: one input per clip; unknown files are probed once each', async () => {
   const legacy = splitAt(wholeTimeline(3000, 30), 1000)!
   const probed: string[] = []
   const { inputs, clipInputs } = await planInputs(legacy, 'x.mp4', async (p) => {
     probed.push(p)
     return { hasAudio: true, width: 640, height: 480, fps: 24 }
   })
-  expect(inputs).toEqual([{ path: 'x.mp4', hasAudio: true, width: 640, height: 480, fps: 24, startMs: 0, endMs: 3000 }])
-  expect(clipInputs).toEqual([0, 0])
+  const meta = { path: 'x.mp4', hasAudio: true, width: 640, height: 480, fps: 24 }
+  // (clips sharing an input make ffmpeg buffer every frame the later clips wait for)
+  expect(inputs).toEqual([{ ...meta, startMs: 0, endMs: 1000 }, { ...meta, startMs: 1000, endMs: 3000 }])
+  expect(clipInputs).toEqual([0, 1])
   expect(probed).toEqual(['x.mp4'])
 })
 
@@ -237,7 +244,7 @@ test('export args: the input is opened where the first clip starts; trims are re
 
 test('copy cut args and progress lines', () => {
   expect(buildCopyCutArgs('in.mp4', 7000, 9000, 'o.mp4').slice(4))
-    .toEqual(['-ss', '7.000', '-i', 'in.mp4', '-t', '2.000', '-map', '0', '-c', 'copy', 'o.mp4'])
+    .toEqual(['-ss', '7.000', '-i', 'in.mp4', '-t', '2.000', '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', 'o.mp4'])
   expect(parseProgressLine('out_time=00:01:02.500000 ')).toBe(62500)
   expect(parseProgressLine('frame=12')).toBeNull()
   expect(parseProgressLine('out_time=N/A')).toBeNull()
@@ -248,8 +255,8 @@ test('copy cut args and progress lines', () => {
 test('extract: whole-source check', () => {
   const tl = wholeTimeline(3000, 30)
   expect(coversWholeSource(tl, 3000)).toBe(true)
-  expect(coversWholeSource(tl, 3001)).toBe(true) // 1ms tolerance
-  expect(coversWholeSource(tl, 3005)).toBe(false)
+  expect(coversWholeSource(tl, 3040)).toBe(true) // lengths measured by different tools differ a little
+  expect(coversWholeSource(tl, 3100)).toBe(false)
   expect(coversWholeSource(splitAt(tl, 1000), 3000)).toBe(false)
   expect(coversWholeSource(null, 3000)).toBe(false)
   expect(coversWholeSource(twoSources(), 3000)).toBe(false) // has a clip of another source

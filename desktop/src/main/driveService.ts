@@ -22,6 +22,8 @@ export interface DriveHooks {
   /** local files were replaced: re-read the open project from disk */
   reload(): Promise<void>
   changed(status: DriveStatus): void
+  /** another PC's newer work was taken (on its own, not because the user asked) */
+  received(): void
 }
 
 /** (a failed `fetch` is a TypeError: the network, not Google, said no) */
@@ -44,7 +46,7 @@ export class DriveService {
 
   /** Begin the automatic syncing (call once, when the app starts). */
   start(): void {
-    setTimeout(() => void this.run('sync', () => this.sync.pull().then((pulled) => (pulled ? this.hooks.reload() : undefined))), START_DELAY_MS)
+    setTimeout(() => void this.run('sync', () => this.receive()), START_DELAY_MS)
     this.timer = setInterval(() => void this.backupIfChanged(), AUTO_BACKUP_MS)
   }
 
@@ -69,6 +71,22 @@ export class DriveService {
     }
   }
 
+  /** Take another PC's newer work, if there is any, and show it. */
+  private async receive(): Promise<void> {
+    this.hooks.flush()
+    if (!(await this.sync.pull())) return
+    await this.hooks.reload()
+    this.hooks.received()
+  }
+
+  /** Just linked: first take what Drive already has, then send what is here. */
+  private async firstSync(): Promise<void> {
+    await this.run('sync', async () => {
+      await this.receive()
+      await this.sync.backup()
+    })
+  }
+
   private async backupIfChanged(): Promise<void> {
     if (!this.auth.linked || this.busy) return
     this.hooks.flush()
@@ -82,13 +100,7 @@ export class DriveService {
    */
   async login(): Promise<DriveStatus> {
     const signedIn = await this.run('login', () => this.auth.login())
-    if (signedIn.ok) {
-      this.hooks.flush()
-      await this.run('sync', async () => {
-        if (await this.sync.pull()) await this.hooks.reload()
-        await this.sync.backup()
-      })
-    }
+    if (signedIn.ok) await this.firstSync()
     return this.status()
   }
 
@@ -103,9 +115,10 @@ export class DriveService {
     return this.status()
   }
 
-  /** The sign-in state changed outside this class (a sign-in taken over from the old program). */
-  refresh(): void {
+  /** A sign-in was taken over from the old program: sync as after signing in. */
+  async adopted(): Promise<void> {
     this.hooks.changed(this.status())
+    await this.firstSync()
   }
 
   async versions(): Promise<BackupVersion[]> {

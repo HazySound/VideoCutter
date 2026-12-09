@@ -1,6 +1,6 @@
 /** The implementation of `Api` (src/shared/api.ts): what the window can ask the app to do. */
 import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { dialog, shell, type BrowserWindow } from 'electron'
 import { buildThumbnailArgs } from '../core/exportFilter'
 import { findSource } from '../core/timeline'
@@ -70,7 +70,9 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
     const dir = join(projectDir(dataDir, p.videoId), 'thumbnails')
     mkdirSync(dir, { recursive: true })
     const out = join(dir, `${segmentId}.jpg`)
-    const done = await runFfmpeg(buildThumbnailArgs(p.videoPath, startMs, out))
+    let done = await runFfmpeg(buildThumbnailArgs(p.videoPath, startMs, out))
+    // some files can't jump straight to the time: read up to it instead (slower)
+    if (done.code !== 0 || !existsSync(out)) done = await runFfmpeg(buildThumbnailArgs(p.videoPath, startMs, out, true))
     if (done.code === 0 && existsSync(out)) session.setSegmentThumbnail(segmentId, out)
   }
 
@@ -102,19 +104,20 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
       if (!oldDataDir) return { ok: false, error: '이 폴더에서 기존 프로그램의 작업 기록(data 폴더)을 찾지 못했습니다.' }
       try {
         const counts = importOldVideos(oldDataDir, dataDir)
+        fonts.adopt(join(dirname(oldDataDir), 'fonts'))
         const token = readOldGoogleToken(oldDataDir)
         const driveLinked = !!token && auth.adopt(token)
-        if (driveLinked) drive.refresh()
+        if (driveLinked) void drive.adopted()
         return { ok: true, ...counts, settings: settings.update(readOldSettings(oldDataDir)), driveLinked }
       } catch (e) {
         return { ok: false, error: `가져오지 못했습니다: ${e instanceof Error ? e.message : e}` }
       }
     },
 
-    mediaUrl: async (sourceId) => {
+    mediaUrl: async (sourceId, forceConvert = false) => {
       const source = session.current && findSource(session.current.timeline, sourceId)
       if (!source) return { ok: false, error: '영상을 찾을 수 없습니다.' }
-      const url = await media.playableUrl(source.path, source.video_id || source.id)
+      const url = await media.playableUrl(source.path, source.video_id || source.id, forceConvert)
       return url ? { ok: true, url } : { ok: false, error: '이 영상은 미리보기용으로 변환할 수 없습니다.' }
     },
 
@@ -205,10 +208,14 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
       })
       return picked.canceled || !picked.filePaths[0] ? settings.get() : settings.update({ outputDir: picked.filePaths[0] })
     },
+    openFontsDir: async () => void (await shell.openPath(fonts.folder)),
     openOutputDir: async () => {
       const dir = session.current ? settings.outputDirFor(session.current.videoPath) : settings.get().outputDir
-      mkdirSync(dir, { recursive: true })
-      await shell.openPath(dir)
+      try {
+        mkdirSync(dir, { recursive: true })
+      } catch { /* openPath reports it */ }
+      // '' = opened
+      return (await shell.openPath(dir)) === '' ? null : `폴더를 열 수 없습니다: ${dir}`
     },
   }
 }

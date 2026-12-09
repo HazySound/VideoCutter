@@ -2,8 +2,8 @@
  * Reading and writing a project: data/<video id>/info.json.
  *
  * The file format is the one the Python version wrote, unchanged. Fields this
- * version doesn't manage yet (subtitles, …) are carried through untouched, so
- * saving never loses data written by another version.
+ * version doesn't know are carried through untouched, so saving never loses
+ * data written by another version.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

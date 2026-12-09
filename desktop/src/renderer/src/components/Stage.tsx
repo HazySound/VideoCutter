@@ -29,6 +29,8 @@ export default function Stage() {
   const [ready, setReady] = useState(false)
   /** true between asking the video to seek and it arriving — playback math pauses meanwhile */
   const seeking = useRef(false)
+  /** this video already fell back to a converted copy once */
+  const triedConverting = useRef(false)
 
   const clips = project?.timeline.clips ?? []
   const duration = totalDuration(clips)
@@ -40,6 +42,7 @@ export default function Stage() {
     let stale = false
     setReady(false)
     setSrcUrl('')
+    triedConverting.current = false
     if (!primaryId) return
     void api.mediaUrl(primaryId).then((r) => {
       if (stale) return
@@ -120,7 +123,17 @@ export default function Stage() {
               onLoadedMetadata={() => setReady(true)}
               onSeeked={() => { seeking.current = false }}
               onClick={() => setPlaying(!playing)}
-              onError={() => setStatus('이 영상을 재생할 수 없습니다.')}
+              onError={() => {
+                // This PC can't play the file as it is (e.g. no decoder for it): ask once for a converted copy.
+                if (triedConverting.current || !primaryId) return setStatus('이 영상을 재생할 수 없습니다.')
+                triedConverting.current = true
+                setReady(false)
+                void api.mediaUrl(primaryId, true).then((r) => {
+                  if (useStore.getState().project?.timeline.primary !== primaryId) return
+                  if (r.ok) setSrcUrl(r.url)
+                  else setStatus(r.error)
+                })
+              }}
             />
           )}
           {ready && <SubtitleOverlay />}

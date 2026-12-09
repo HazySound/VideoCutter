@@ -5,7 +5,7 @@ import type { DriveStatus, DriveVersion } from '../../../shared/api'
 import { api } from '../lib/api'
 import { useStore } from '../store'
 import Button from './Button'
-import { DIALOG_BUTTON, DIALOG_OVERLAY, DIALOG_PANEL } from './HistoryButtons'
+import { DIALOG_BUTTON, DIALOG_OVERLAY, DIALOG_PANEL } from './controls'
 
 /** "오늘 14:32" / "12월 8일 14:32" */
 function when(iso: string): string {
@@ -73,10 +73,9 @@ export default function DriveButton() {
   }
   const restore = async (version: DriveVersion): Promise<void> => {
     setNote('')
-    if (await api.driveRestore(version.name)) {
-      setRestored(version)
-      void loadVersions()
-    }
+    if (await api.driveRestore(version.name)) setRestored(version)
+    else setNote('복원하지 못했습니다. 그 백업이 더 이상 없을 수 있어 목록을 새로 불러왔습니다.')
+    void loadVersions()
   }
   const makeCurrent = async (version: DriveVersion): Promise<void> => {
     setRestored(null)

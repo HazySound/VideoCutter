@@ -5,15 +5,13 @@ import type { BackupEntry, BackupKind } from '../../../shared/api'
 import { api } from '../lib/api'
 import { useStore } from '../store'
 import Button from './Button'
+import { DIALOG_BUTTON, DIALOG_OVERLAY, DIALOG_PANEL } from './controls'
 
 const TEXT: Record<BackupKind, { reset: string; ask: string; restoreTitle: string }> = {
   timeline: { reset: '작업 초기화', ask: '자르고 붙인 작업을 초기화할까요?', restoreTitle: '백업에서 복원: 자르고 붙이기' },
   segments: { reset: '목록 초기화', ask: '추출 목록을 초기화할까요?', restoreTitle: '백업에서 복원: 추출 목록' },
 }
 
-export const DIALOG_OVERLAY = 'fixed inset-0 z-50 bg-ink/30'
-export const DIALOG_PANEL = 'fixed left-1/2 top-1/2 z-50 w-[28rem] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-paper p-5 shadow-soft outline-none'
-export const DIALOG_BUTTON = 'h-9 rounded-lg px-4 font-bold transition disabled:opacity-35'
 
 /**
  * "Reset" and "restore" for one kind of work (the edit, or the extract list).

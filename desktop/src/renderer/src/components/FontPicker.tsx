@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
+import { api } from '../lib/api'
 import { useStore } from '../store'
 
 const FALLBACK_SAMPLE = '가나다라 ABCabc 0123'
@@ -93,7 +94,15 @@ export default function FontPicker({ open, current, sample, onClose, onPick }: {
               </li>
             ))}
           </ul>
-          <div className="mt-3 flex shrink-0 justify-end">
+          <div className="mt-3 flex shrink-0 items-center justify-between gap-2">
+            <button
+              type="button"
+              title="이 폴더에 글꼴 파일(ttf, otf)을 넣고 프로그램을 다시 켜면 목록에 나옵니다. 윈도우에 설치하지 않은 글꼴도 쓸 수 있습니다."
+              onClick={() => void api.openFontsDir()}
+              className="h-9 rounded-lg px-2 text-ink-2 underline-offset-2 transition hover:text-ink hover:underline"
+            >
+              내 글꼴 폴더 열기
+            </button>
             <Dialog.Close className="h-9 rounded-lg bg-raised px-4 font-bold transition hover:bg-line">닫기</Dialog.Close>
           </div>
         </Dialog.Content>

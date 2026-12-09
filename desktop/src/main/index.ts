@@ -2,7 +2,7 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
-import { IPC_CALL, IPC_EVENT, type AppEvents } from '../shared/api'
+import { IPC_CALL, IPC_EVENT, PANEL_WIDTH, type AppEvents } from '../shared/api'
 import { createApi, presentProject } from './api'
 import { DriveService } from './driveService'
 import { DriveSync } from './driveSync'
@@ -115,7 +115,7 @@ if (!app.requestSingleInstanceLock()) {
     media.serve()
 
     const settings = new SettingsStore(join(dataDir, 'settings.json'), {
-      outputDir: join(app.getPath('videos'), 'VideoCutter'), saveToSource: false, preciseCut: true, snap: true, uiScale: 1,
+      outputDir: join(app.getPath('videos'), 'VideoCutter'), saveToSource: false, preciseCut: true, snap: true, uiScale: 1, panelWidth: PANEL_WIDTH,
     })
     // installed: real files beside the app (libass reads the fonts from disk, not from inside the archive)
     const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
@@ -141,9 +141,11 @@ if (!app.requestSingleInstanceLock()) {
     const drive = new DriveService(auth, new DriveSync(dataDir, new AppDataFolder(() => auth.accessToken())), {
       flush: () => session.flush(),
       reload: async () => {
-        await session.reload()
+        // (the video may be unreadable right now, e.g. on an unplugged drive: then nothing is open)
+        await session.reload().catch(() => {})
         emit('project', presentProject(session, media))
       },
+      received: () => emit('status', '다른 PC에서 한 작업을 구글 드라이브에서 받아왔습니다. (받기 전 상태는 백업 내역에 남아 있습니다)'),
       changed: (status) => emit('drive', status),
     })
     drive.start()

@@ -7,7 +7,7 @@
  * converted preview copy under data/proxy/ (made once, reused afterwards).
  */
 import { randomBytes } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -59,10 +59,11 @@ export class MediaLibrary {
    * possible, else a remuxed / transcoded copy. `cacheKey` names that copy.
    * null = the file could not be converted.
    */
-  async playableUrl(path: string, cacheKey: string): Promise<string | null> {
-    let target = this.playable.get(path)
+  async playableUrl(path: string, cacheKey: string, forceConvert = false): Promise<string | null> {
+    let target = forceConvert ? undefined : this.playable.get(path)
     if (!target) {
-      const plan = playbackPlan(await probe(path))
+      // forceConvert: this PC could not play the file as it is, whatever its format promised
+      const plan = forceConvert ? 'proxy' : playbackPlan(await probe(path))
       target = plan === 'native' ? path : await this.convert(path, cacheKey, plan)
       if (!target) return null
       this.playable.set(path, target)
@@ -74,15 +75,23 @@ export class MediaLibrary {
     mkdirSync(this.proxyDir, { recursive: true })
     const dst = join(this.proxyDir, `${cacheKey.replace(/:/g, '_')}.${plan}.mp4`)
     if (existsSync(dst)) return dst
-    this.onStatus('미리보기용으로 변환하는 중…')
+    this.onStatus('미리보기용으로 변환하는 중… (영상이 길면 몇 분 걸릴 수 있습니다)')
+    // written under another name first: a conversion that fails or is cut short must not pass for a finished one
+    const part = `${dst}.part.mp4`
+    const run = async (args: string[]): Promise<boolean> => (await runFfmpeg(args)).code === 0
     try {
-      if (plan !== 'proxy') return (await runFfmpeg(remuxArgs(path, dst))).code === 0 ? dst : undefined
-      const enc = await detectVideoEncoder()
-      if ((await runFfmpeg(proxyArgs(path, dst, enc.name, enc.qualityArgs))).code === 0) return dst
-      // the graphics card refused this video: the CPU always can
-      if (enc.name === CPU_ENCODER.name) return undefined
-      return (await runFfmpeg(proxyArgs(path, dst, CPU_ENCODER.name, CPU_ENCODER.qualityArgs))).code === 0 ? dst : undefined
+      let done: boolean
+      if (plan !== 'proxy') done = await run(remuxArgs(path, part))
+      else {
+        const enc = await detectVideoEncoder()
+        // the graphics card may refuse this video: the CPU always can
+        done = await run(proxyArgs(path, part, enc.name, enc.qualityArgs)) ||
+          (enc.name !== CPU_ENCODER.name && await run(proxyArgs(path, part, CPU_ENCODER.name, CPU_ENCODER.qualityArgs)))
+      }
+      if (done) renameSync(part, dst)
+      return done ? dst : undefined
     } finally {
+      rmSync(part, { force: true })
       this.onStatus('')
     }
   }

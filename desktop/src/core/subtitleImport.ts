@@ -131,7 +131,11 @@ function parseAss(text: string): ImportedCue[] {
 
 // --- shared ------------------------------------------------------------------------
 
-const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const ENTITIES: Record<string, string> = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  hellip: '…', middot: '·', bull: '•', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
+  laquo: '«', raquo: '»', times: '×', deg: '°', hearts: '♥', copy: '©', reg: '®', trade: '™',
+}
 
 /** <br> becomes a line break, other tags go, &nbsp; and friends become characters, each line is trimmed. */
 function stripHtml(s: string): string {

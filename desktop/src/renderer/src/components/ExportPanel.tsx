@@ -1,6 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Switch } from 'radix-ui'
 import { FolderOpen, Pencil, Scissors, X } from 'lucide-react'
 import { sourceRangeOnTimeline } from '../../../core/extractPlan'
 import type { Segment } from '../../../core/segments'
@@ -10,7 +9,7 @@ import { useStore } from '../store'
 import BigButton from './BigButton'
 import Button from './Button'
 import HistoryButtons from './HistoryButtons'
-import { Slider } from './SubtitlePanel'
+import { Slider, Toggle } from './controls'
 
 /** Right panel, "추출 목록" tab: ranges to save as separate files, and where they are saved. */
 export default function ExportPanel() {
@@ -104,8 +103,11 @@ function SegmentRow({ seg, selected, checked, disabled }: { seg: Segment; select
   const [draft, setDraft] = useState<string | null>(null)
 
   const at = sourceRangeOnTimeline(tl, seg.start_ms, seg.end_ms)
+  /** Esc was pressed: the field's closing (which blurs it) must not apply the name */
+  const abandoned = useRef(false)
   const commitRename = (): void => {
-    if (draft !== null && draft.trim() && draft.trim() !== seg.title) void renameSegment(seg.id, draft)
+    if (!abandoned.current && draft !== null && draft.trim() && draft.trim() !== seg.title) void renameSegment(seg.id, draft)
+    abandoned.current = false
     setDraft(null)
   }
 
@@ -114,7 +116,8 @@ function SegmentRow({ seg, selected, checked, disabled }: { seg: Segment; select
       role="button"
       tabIndex={0}
       onClick={() => selectSegment(seg.id)}
-      onKeyDown={(e) => { if (e.key === 'Enter' && draft === null) selectSegment(seg.id) }}
+      // (on the row being edited, Enter is left to the window: it applies the changed range)
+      onKeyDown={(e) => { if (e.key === 'Enter' && draft === null && !selected) selectSegment(seg.id) }}
       className={`group flex items-center gap-2 rounded-lg p-1.5 transition-colors ${selected ? 'bg-accent-soft' : 'hover:bg-raised'}`}
     >
       <input
@@ -132,7 +135,7 @@ function SegmentRow({ seg, selected, checked, disabled }: { seg: Segment; select
       <div className="min-w-0 flex-1">
         {draft === null ? (
           <div className="flex items-center gap-1">
-            <span className="truncate font-bold">{seg.title}</span>
+            <span className="truncate font-bold" title={seg.title}>{seg.title}</span>
             {cuts > 0 && (
               <span className="tnum shrink-0 rounded bg-raised px-1 text-xs text-ink-2" title={`이 구간을 ${cuts}번 내보냈습니다`}>
                 ✂ {cuts}회
@@ -149,7 +152,10 @@ function SegmentRow({ seg, selected, checked, disabled }: { seg: Segment; select
             onKeyDown={(e) => {
               e.stopPropagation()
               if (e.key === 'Enter') commitRename()
-              if (e.key === 'Escape') setDraft(null)
+              if (e.key === 'Escape') {
+                abandoned.current = true
+                setDraft(null)
+              }
             }}
             className="w-full rounded border border-accent bg-white px-1 font-bold outline-none"
           />
@@ -194,7 +200,7 @@ function OutputSettings() {
         <Button label="저장 폴더 바꾸기" disabled={settings.saveToSource} onClick={() => void chooseOutputDir()}>
           <span className="px-1">변경</span>
         </Button>
-        <Button label="저장 폴더 열기" onClick={() => void api.openOutputDir()}>
+        <Button label="저장 폴더 열기" onClick={() => void api.openOutputDir().then((problem) => problem && useStore.getState().setStatus(problem))}>
           <FolderOpen size={16} />
         </Button>
       </div>
@@ -241,23 +247,5 @@ function OutputSettings() {
         </p>
       </div>
     </div>
-  )
-}
-
-export function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2">
-      <Switch.Root
-        checked={checked}
-        onCheckedChange={onChange}
-        className="mt-0.5 h-5 w-9 shrink-0 rounded-full bg-line transition-colors data-[state=checked]:bg-accent"
-      >
-        <Switch.Thumb className="block h-4 w-4 translate-x-0.5 rounded-full bg-white shadow-soft transition-transform data-[state=checked]:translate-x-[18px]" />
-      </Switch.Root>
-      <span>
-        {label}
-        {hint && <span className="block text-xs text-ink-3">{hint}</span>}
-      </span>
-    </label>
   )
 }

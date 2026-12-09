@@ -268,7 +268,14 @@ export class ProjectSession {
   }
 
   setSegmentThumbnail(id: string, path: string): boolean {
-    return this.editSegments((segs) => segs.map((s) => (s.id === id ? { ...s, thumbnail_path: path } : s)))
+    const p = this.project
+    if (!p) return false
+    const withPicture = (segs: Segment[]): Segment[] => segs.map((s) => (s.id === id ? { ...s, thumbnail_path: path } : s))
+    // A picture is not an edit of its own: if the edit that needed it is already an undo
+    // point, the picture joins that point (else one Ctrl+Z would only take the picture away).
+    const point = p.undo.current()
+    if (!this.saveTimer && point && Array.isArray(point.segments)) point.segments = withPicture(point.segments as Segment[])
+    return this.editSegments(withPicture)
   }
 
   /** Remember that this range was exported (survives deleting the segment). */

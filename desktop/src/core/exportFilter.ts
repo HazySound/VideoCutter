@@ -43,7 +43,9 @@ export interface ProbedMeta {
 }
 
 /**
- * Distinct input files used by the timeline's clips (in first-use order).
+ * One ffmpeg input per clip, opened at just that clip's part of its file.
+ * (Clips sharing one input make ffmpeg hold every decoded frame the later
+ * clips are waiting for: gigabytes of memory for a few minutes of video.)
  * Clips whose source is unknown (legacy timelines) use `fallbackPath`.
  * Metadata the timeline doesn't already hold is looked up with `probe`, at most
  * once per file.
@@ -51,13 +53,12 @@ export interface ProbedMeta {
 export async function planInputs(tl: Timeline, fallbackPath: string,
                                  probe: (path: string) => Promise<ProbedMeta>): Promise<InputPlan> {
   const inputs: InputSpec[] = []
-  const byPath = new Map<string, number>()
-  const clipInputs: number[] = []
+  const byPath = new Map<string, ProbedMeta>()
   for (const c of tl.clips) {
     const src = findSource(tl, c.source_id)
     const path = src?.path || fallbackPath
-    let k = byPath.get(path)
-    if (k === undefined) {
+    let meta = byPath.get(path)
+    if (!meta) {
       let hasAudio = src?.has_audio ?? null
       let { width, height, fps } = src ?? { width: 0, height: 0, fps: 0 }
       if (hasAudio === null || width <= 0 || height <= 0) {
@@ -69,16 +70,16 @@ export async function planInputs(tl: Timeline, fallbackPath: string,
           fps = fps > 0 ? fps : p.fps
         }
       }
-      k = inputs.length
-      byPath.set(path, k)
-      inputs.push({ path, hasAudio, width, height, fps, startMs: c.src_in_ms, endMs: c.src_out_ms })
+      meta = { hasAudio, width, height, fps }
+      byPath.set(path, meta)
     }
-    inputs[k].startMs = Math.min(inputs[k].startMs, c.src_in_ms)
-    inputs[k].endMs = Math.max(inputs[k].endMs, c.src_out_ms)
-    clipInputs.push(k)
+    inputs.push({ path, ...meta, startMs: c.src_in_ms, endMs: c.src_out_ms })
   }
-  return { inputs, clipInputs }
+  return { inputs, clipInputs: inputs.map((_, i) => i) }
 }
+
+/** True when every clip comes from the same file (so nothing has to be fitted to a common size). */
+export const usesOneFile = (plan: InputPlan): boolean => new Set(plan.inputs.map((i) => i.path)).size <= 1
 
 /** Quote a path for a filter option value (spaces, colons, non-ASCII safe). */
 export function quoteFilterPath(p: string): string {
@@ -157,7 +158,7 @@ export function buildExportArgs(tl: Timeline, plan: InputPlan, encoder: EncoderC
                                 outputPath: string, burn: BurnOptions = {}): string[] {
   const { inputs } = plan
   // One source and no explicit output format: clips pass through untouched.
-  const mixed = inputs.length > 1 || tl.canvas !== null
+  const mixed = !usesOneFile(plan) || tl.canvas !== null
   const first = inputs[0]
   const canvas = !mixed ? null : effectiveCanvas(tl) ?? {
     width: first.width || 1920, height: first.height || 1080, fps: first.fps > 0 ? first.fps : tl.fps,
@@ -184,13 +185,16 @@ export function buildExportArgs(tl: Timeline, plan: InputPlan, encoder: EncoderC
 export function buildCopyCutArgs(path: string, startMs: number, endMs: number, outputPath: string): string[] {
   return ['-y', '-hide_banner', '-loglevel', 'error',
     '-ss', sec(startMs), '-i', path, '-t', sec(Math.max(0, endMs - startMs)),
-    '-map', '0', '-c', 'copy', outputPath]
+    // only the picture and the sound: other streams (subtitle / data tracks) can't always go into an mp4
+    '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', outputPath]
 }
 
 /** ffmpeg args: grab one frame at `timeMs` as a small jpg (list thumbnails). */
-export function buildThumbnailArgs(path: string, timeMs: number, outputPath: string, width = 160): string[] {
+export function buildThumbnailArgs(path: string, timeMs: number, outputPath: string, readUpTo = false, width = 160): string[] {
+  const at = ['-ss', sec(Math.max(0, timeMs))]
+  // readUpTo: decode from the beginning to the time (slow) for files that can't jump there
   return ['-y', '-hide_banner', '-loglevel', 'error',
-    '-ss', sec(Math.max(0, timeMs)), '-i', path,
+    ...(readUpTo ? ['-i', path, ...at] : [...at, '-i', path]),
     '-frames:v', '1', '-vf', `scale=${width}:-2`, '-q:v', '3', outputPath]
 }
 

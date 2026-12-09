@@ -9,9 +9,8 @@ import { formatShort } from '../../../core/time'
 import { useStore } from '../store'
 import BigButton from './BigButton'
 import Button from './Button'
-import { Toggle } from './ExportPanel'
+import { ColorButton, Field, Slider, TimeField, Toggle } from './controls'
 import FontPicker from './FontPicker'
-import { TimeField } from './Timeline'
 
 /** how long typing must pause before the text is saved */
 const TEXT_SAVE_MS = 250
@@ -455,114 +454,4 @@ function segments(text: string, styles: (TextStyle | null)[], baseColor: string,
     else out.push({ text: text[i], color, picked })
   }
   return out
-}
-
-/** A short text box that applies on Enter or when focus leaves — only if the text was changed. Esc abandons. */
-export function Field({ label, value, width, disabled, onCommit }: {
-  label: string
-  value: string
-  width: string
-  disabled?: boolean
-  onCommit: (text: string) => void
-}) {
-  /** null = not being edited */
-  const [draft, setDraft] = useState<string | null>(null)
-  const abandoned = useRef(false)
-  const finish = (): void => {
-    const text = draft
-    setDraft(null)
-    if (abandoned.current) {
-      abandoned.current = false
-      return
-    }
-    if (text !== null && text.trim() !== '' && text !== value) onCommit(text.trim())
-  }
-  return (
-    <input
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      value={draft ?? value}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={finish}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') abandoned.current = true
-        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
-      }}
-      className={`tnum h-7 ${width} shrink-0 rounded-md border border-line bg-white px-1 text-center outline-none focus:border-accent disabled:opacity-40`}
-    />
-  )
-}
-
-export function Slider({ label, min, max, step = 1, value, format = String, onLive, onCommit }: {
-  label: string
-  min: number
-  max: number
-  step?: number
-  value: number
-  /** how the value is written next to the slider */
-  format?: (v: number) => string
-  onLive: (v: number) => void
-  onCommit: (v: number) => void
-}) {
-  const commit = (e: React.SyntheticEvent<HTMLInputElement>): void => onCommit(Number(e.currentTarget.value))
-  return (
-    <>
-      <input
-        type="range"
-        aria-label={label}
-        title={label}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onLive(Number(e.target.value))}
-        onPointerUp={(e) => {
-          commit(e)
-          e.currentTarget.blur() // so Space / arrow keys go back to the player
-        }}
-        onKeyUp={commit}
-        onBlur={commit}
-        className="min-w-0 flex-1 accent-accent"
-      />
-      <span className="tnum min-w-7 shrink-0 text-right text-xs text-ink-2">{format(value)}</span>
-    </>
-  )
-}
-
-/** A swatch that opens the colour picker. `onLive` follows the picker; `onCommit` fires when it closes. */
-export function ColorButton({ label, value, onLive, onCommit }: {
-  label: string
-  value: string
-  onLive?: (color: string) => void
-  onCommit: (color: string) => void
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  const commit = useRef(onCommit)
-  commit.current = onCommit
-  useEffect(() => {
-    const el = input.current
-    if (!el) return
-    // React's onChange is the "input" event; the real "change" only fires when the picker is closed
-    const done = (): void => commit.current(el.value.toUpperCase())
-    el.addEventListener('change', done)
-    return () => el.removeEventListener('change', done)
-  }, [])
-  useEffect(() => {
-    const hex = /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : '#ffffff'
-    if (input.current && input.current.value !== hex) input.current.value = hex
-  }, [value])
-  return (
-    <label title={label} className="relative h-7 w-9 shrink-0 cursor-pointer overflow-hidden rounded-md border border-line" style={{ backgroundColor: value }}>
-      <input
-        ref={input}
-        type="color"
-        aria-label={label}
-        defaultValue={value.toLowerCase()}
-        onInput={(e) => onLive?.(e.currentTarget.value.toUpperCase())}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-      />
-    </label>
-  )
 }

@@ -52,7 +52,7 @@ test('each video folder is copied whole; thumbnails point at the copies; nothing
 
 test('where both versions have the video, the later save wins and the replaced work is kept', () => {
   mkdirSync(join(mine, 'sha1p_aaa'), { recursive: true })
-  writeFileSync(join(mine, 'sha1p_aaa', 'info.json'), JSON.stringify({ video_id: 'sha1p:aaa', note: '새 버전에서 한 작업' }))
+  writeFileSync(join(mine, 'sha1p_aaa', 'info.json'), JSON.stringify({ video_id: 'sha1p:aaa', note: '새 버전에서 한 작업', segments: [{ id: 'n1' }] }))
   const past = new Date(Date.now() - 60_000)
   utimesSync(join(old, 'sha1p_aaa', 'info.json'), past, past)
   expect(importOldVideos(old, mine)).toEqual({ imported: 0, kept: 1 })
@@ -67,4 +67,13 @@ test('where both versions have the video, the later save wins and the replaced w
 test('the old settings this version also has are read', () => {
   expect(readOldSettings(old)).toEqual({ outputDir: 'C:\\내보내기', saveToSource: true, snap: false })
   expect(readOldSettings(mine)).toEqual({})
+})
+
+test('a video that was only opened here (nothing done to it) is replaced by the old work, however new its file', () => {
+  mkdirSync(join(mine, 'sha1p_aaa'), { recursive: true })
+  writeFileSync(join(mine, 'sha1p_aaa', 'info.json'), JSON.stringify({ video_id: 'sha1p:aaa', timeline: { clips: [{ id: 'c1' }] }, segments: [], subtitles: null }))
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(join(old, 'sha1p_aaa', 'info.json'), past, past)
+  expect(importOldVideos(old, mine)).toEqual({ imported: 1, kept: 0 })
+  expect(read(join(mine, 'sha1p_aaa', 'info.json')).segments).toHaveLength(2)
 })

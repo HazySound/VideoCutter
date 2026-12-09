@@ -61,7 +61,7 @@ export default function Notice() {
               )}
               {notice.showFolder && (
                 <div className="mt-2 flex">
-                  <Button label="저장 폴더 열기" active onClick={() => void api.openOutputDir()}>
+                  <Button label="저장 폴더 열기" active onClick={() => void api.openOutputDir().then((problem) => problem && useStore.getState().setStatus(problem))}>
                     <FolderOpen size={15} />
                     <span className="pr-1">폴더 열기</span>
                   </Button>

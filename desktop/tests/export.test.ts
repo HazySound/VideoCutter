@@ -37,7 +37,7 @@ let setups = 0
 /** A fresh app (own settings file) over the shared data folder. */
 function setup(onProgress: (p: JobProgress | null) => void = () => {}) {
   const session = new ProjectSession({ dataDir: join(dir, 'data'), probe, videoId: computeVideoId })
-  const settings = new SettingsStore(join(dir, `settings-${setups++}.json`), { outputDir: outDir, saveToSource: false, preciseCut: true, snap: true, uiScale: 1 })
+  const settings = new SettingsStore(join(dir, `settings-${setups++}.json`), { outputDir: outDir, saveToSource: false, preciseCut: true, snap: true, uiScale: 1, panelWidth: 23 })
   const runner = new JobRunner()
   const fonts = new FontLibrary(join(__dirname, '..', 'resources', 'fonts'), join(dir, 'fonts'))
   const exporter = new ExportService(session, settings, runner, fonts, onProgress, () => {})

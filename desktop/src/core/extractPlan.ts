@@ -5,7 +5,8 @@ export const REASON_DELETED = '편집으로 삭제된 구간'
 export const REASON_SPLIT = '편집으로 나뉜 구간(이어붙이기 미지원)'
 
 /** True when the timeline is the whole primary source uncut (edited == original). */
-export function coversWholeSource(tl: Timeline | null, durationMs: number, tolMs = 1): boolean {
+// (tolerance: the old program measured a video's length with another tool, a few 1/100 s apart)
+export function coversWholeSource(tl: Timeline | null, durationMs: number, tolMs = 50): boolean {
   if (!tl || tl.clips.length !== 1) return false
   const c = tl.clips[0]
   if (sourceKey(tl, c.source_id) !== tl.primary) return false

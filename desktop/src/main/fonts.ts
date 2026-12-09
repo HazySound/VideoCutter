@@ -66,6 +66,26 @@ export class FontLibrary {
     return families
   }
 
+  /** Bring the font files of another folder (the old program's "fonts") into the user's font folder. */
+  adopt(dir: string): void {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir).filter((n) => /\.(ttf|otf|ttc)$/i.test(n))
+      mkdirSync(this.userDir, { recursive: true })
+    } catch { /* no such folder: nothing to bring */ }
+    for (const name of names) {
+      try {
+        if (!existsSync(join(this.userDir, name))) copyFileSync(join(dir, name), join(this.userDir, name))
+      } catch { /* skip a file that can't be copied */ }
+    }
+    if (names.length > 0) this.families = null
+  }
+
+  /** Where the user can put font files of their own (read when the app starts). */
+  get folder(): string {
+    return this.userDir
+  }
+
   /** Pretendard first, then by name. */
   list(): FontEntry[] {
     return [...this.scan().entries()]

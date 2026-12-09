@@ -12,7 +12,10 @@ import TitleBar from './components/TitleBar'
 
 const isTyping = (): boolean => {
   const el = document.activeElement as HTMLElement | null
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+  if (!el) return false
+  // a checkbox or slider that was just clicked keeps the focus, but nobody is typing in it
+  if (el.tagName === 'INPUT') return !['checkbox', 'radio', 'range', 'button'].includes((el as HTMLInputElement).type)
+  return el.tagName === 'TEXTAREA' || el.isContentEditable
 }
 
 /** Keyboard shortcuts for the whole window (ignored while typing in a field). */
@@ -27,7 +30,8 @@ function onKeyDown(e: KeyboardEvent): void {
   if (isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return
   const s = useStore.getState()
   const ctrl = e.ctrlKey || e.metaKey
-  const key = e.key.toLowerCase()
+  // letters by their place on the keyboard, so they work while Korean input is on
+  const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
   const frameMs = 1000 / (s.project?.timeline.fps || 30)
   const actions: Record<string, (() => void) | undefined> = ctrl
     ? {
@@ -54,6 +58,7 @@ function onKeyDown(e: KeyboardEvent): void {
       }
   const action = actions[key]
   if (!action) return
+  // Space on a focused checkbox would also tick it: the shortcut wins
   e.preventDefault()
   action()
 }

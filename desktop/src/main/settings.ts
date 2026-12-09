@@ -1,7 +1,7 @@
 /** App-wide preferences, kept in <data>/settings.json. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { UI_SCALE_MAX, UI_SCALE_MIN, type Settings } from '../shared/api'
+import { PANEL_WIDTH_MAX, PANEL_WIDTH_MIN, UI_SCALE_MAX, UI_SCALE_MIN, type Settings } from '../shared/api'
 
 export class SettingsStore {
   private current: Settings
@@ -20,6 +20,7 @@ export class SettingsStore {
       if (typeof raw.preciseCut === 'boolean') out.preciseCut = raw.preciseCut
       if (typeof raw.snap === 'boolean') out.snap = raw.snap
       if (typeof raw.uiScale === 'number' && raw.uiScale >= UI_SCALE_MIN && raw.uiScale <= UI_SCALE_MAX) out.uiScale = raw.uiScale
+      if (typeof raw.panelWidth === 'number' && raw.panelWidth >= PANEL_WIDTH_MIN && raw.panelWidth <= PANEL_WIDTH_MAX) out.panelWidth = raw.panelWidth
       return out
     } catch {
       return {}

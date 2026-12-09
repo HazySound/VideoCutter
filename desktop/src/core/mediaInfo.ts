@@ -29,8 +29,8 @@ const NATIVE_VIDEO = new Set(['h264', 'vp8', 'vp9', 'av1', 'hevc'])
 const MP4_VIDEO = new Set(['h264', 'hevc', 'av1', 'mpeg4'])
 const NATIVE_AUDIO = new Set<string | null>(['aac', 'mp3', 'opus', 'vorbis', 'flac', 'pcm_s16le', 'pcm_s24le', 'alac', null])
 const MP4_AUDIO = new Set<string | null>(['aac', 'mp3', 'alac', 'opus', 'flac', null])
-// 10-bit hevc decodes with hardware; if a machine can't, the <video> error
-// handler asks for a proxy at runtime.
+// 10-bit hevc decodes with hardware; if a machine can't, the <video> element
+// fails and the window asks for a converted copy instead (Stage.tsx).
 const NATIVE_PIX = new Set<string | null>(['yuv420p', 'yuvj420p', 'yuv420p10le', null])
 
 /** Pull codec / pixel format / size / fps / duration out of `ffmpeg -i` stderr. */
@@ -51,6 +51,9 @@ export function parseFfmpegReport(container: string, report: string): MediaInfo 
     info.width = Number(ms[1])
     info.height = Number(ms[2])
   }
+  // a phone video shot upright is stored lying down, with a note to turn it: report it as it is shown
+  const turned = /rotation of (-?\d+(?:\.\d+)?) degrees/.exec(report)
+  if (turned && Math.abs(Math.round(Number(turned[1]))) % 180 === 90) [info.width, info.height] = [info.height, info.width]
   const mf = /(\d+(?:\.\d+)?)\s*fps/.exec(report)
   if (mf) info.fps = Number(mf[1])
   const md = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(report)

@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
-import { buildCopyCutArgs, buildExportArgs, planInputs } from '../core/exportFilter'
+import { buildCopyCutArgs, buildExportArgs, planInputs, usesOneFile } from '../core/exportFilter'
 import { coversWholeSource, miniTimelineFor, planExtract } from '../core/extractPlan'
 import { sanitizeName, uniqueName } from '../core/naming'
 import { fontsUsed, mergeTracks, toAss, type SubtitleTrack } from '../core/subtitle'
@@ -190,7 +190,7 @@ export class ExportService {
     if (!subtitles || subtitles.cues.length === 0) return both()
 
     const first = plan.inputs[0]
-    const mixed = plan.inputs.length > 1 || tl.canvas !== null
+    const mixed = !usesOneFile(plan) || tl.canvas !== null
     const size = (mixed && effectiveCanvas(tl)) || { width: first.width || 1920, height: first.height || 1080 }
     const dir = mkdtempSync(join(tmpdir(), 'vc_burn_'))
     writeFileSync(join(dir, 'subs.ass'), toAss(subtitles, size.width, size.height), 'utf-8')
