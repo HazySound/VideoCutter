@@ -1,5 +1,6 @@
-import { AArrowDown, AArrowUp, FolderOpen, Redo2, Scissors, Undo2, X } from 'lucide-react'
+import { AArrowDown, AArrowUp, Download, FolderOpen, Redo2, Scissors, Undo2, X } from 'lucide-react'
 import { UI_SCALE_MAX, UI_SCALE_MIN } from '../../../shared/api'
+import { api } from '../lib/api'
 import { useStore } from '../store'
 import Button from './Button'
 import DriveButton from './DriveButton'
@@ -14,6 +15,7 @@ export default function TitleBar() {
   const redo = useStore((s) => s.redo)
   const closeVideo = useStore((s) => s.closeVideo)
   const exporting = useStore((s) => s.progress !== null)
+  const update = useStore((s) => s.update)
   const scale = useStore((s) => s.settings?.uiScale ?? 1)
   const { stepUiScale } = useStore.getState()
 
@@ -47,6 +49,21 @@ export default function TitleBar() {
         </div>
       )}
       <div className="ml-auto flex shrink-0 items-center pl-2">
+        {update && (
+          <span className="mr-2">
+            <Button
+              variant="primary"
+              label={exporting
+                ? '내보내기가 끝나면 설치할 수 있습니다'
+                : `새 버전(${update})이 준비됐습니다. 누르면 프로그램이 잠깐 꺼졌다가 새 버전으로 다시 켜집니다. 누르지 않아도 프로그램을 끌 때 설치됩니다.`}
+              disabled={exporting}
+              onClick={() => void api.restartToUpdate()}
+            >
+              <Download size={15} />
+              <span className="pr-1 text-xs">새 버전 설치</span>
+            </Button>
+          </span>
+        )}
         <DriveButton />
         <span className="mx-1 h-4 w-px bg-line" />
         <Button label="화면 글씨 작게" shortcut="Ctrl+-" disabled={scale <= UI_SCALE_MIN} onClick={() => stepUiScale(-1)}>

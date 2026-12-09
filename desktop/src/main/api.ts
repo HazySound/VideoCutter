@@ -29,6 +29,8 @@ export interface ApiDeps {
   auth: GoogleAuth
   drive: DriveService
   getWindow: () => BrowserWindow | null
+  updateReady: () => string | null
+  restartToUpdate: () => Promise<void>
 }
 
 /** The session's view plus what only this layer knows: URLs for the thumbnail files. */
@@ -44,7 +46,7 @@ export function presentProject(session: ProjectSession, media: MediaLibrary): Pr
   return { ...view, thumbnails }
 }
 
-export function createApi({ dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow, applyUiScale }: ApiDeps): Api {
+export function createApi({ dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow, applyUiScale, updateReady, restartToUpdate }: ApiDeps): Api {
   const present = (): ProjectView | null => presentProject(session, media)
   /** Run an edit, then answer with the fresh project. */
   const edit = async (change: () => unknown): Promise<ProjectView | null> => {
@@ -183,6 +185,9 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
     driveBackupNow: () => drive.backupNow(),
     driveRestore: (name) => drive.restore(name),
     driveMakeCurrent: (name) => drive.makeCurrent(name),
+
+    updateReady: async () => updateReady(),
+    restartToUpdate,
 
     getSettings: async () => settings.get(),
     updateSettings: async (change) => {

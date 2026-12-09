@@ -15,6 +15,7 @@ import { JobRunner, type CpuQuestion } from './jobs'
 import { MediaLibrary, registerMediaScheme } from './media'
 import { ProjectSession } from './session'
 import { SettingsStore } from './settings'
+import { installUpdateNow, watchForUpdates } from './updater'
 import { computeVideoId } from './videoId'
 import { loadWindowState, rememberWindowState } from './windowState'
 
@@ -116,8 +117,9 @@ if (!app.requestSingleInstanceLock()) {
     const settings = new SettingsStore(join(dataDir, 'settings.json'), {
       outputDir: join(app.getPath('videos'), 'VideoCutter'), saveToSource: false, preciseCut: true, snap: true, uiScale: 1,
     })
-    // (packaging note: resources/fonts must ship as real files — libass reads them from disk)
-    const fonts = new FontLibrary(join(app.getAppPath(), 'resources', 'fonts'), join(app.getPath('userData'), 'fonts'))
+    // installed: real files beside the app (libass reads the fonts from disk, not from inside the archive)
+    const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
+    const fonts = new FontLibrary(join(resources, 'fonts'), join(app.getPath('userData'), 'fonts'))
     const exporter = new ExportService(session, settings, new JobRunner(), fonts,
       (progress) => emit('progress', progress),
       () => emit('project', presentProject(session, media)), confirmCpu)
@@ -134,7 +136,7 @@ if (!app.requestSingleInstanceLock()) {
       },
       save: (token) => (token ? writeFileSync(tokenPath, safeStorage.encryptString(token)) : rmSync(tokenPath, { force: true })),
     }
-    const auth = new GoogleAuth(readOAuthClient(join(app.getAppPath(), 'resources', 'google_oauth.json')), tokenStore,
+    const auth = new GoogleAuth(readOAuthClient(join(resources, 'google_oauth.json')), tokenStore,
       (url) => void shell.openExternal(url))
     const drive = new DriveService(auth, new DriveSync(dataDir, new AppDataFolder(() => auth.accessToken())), {
       flush: () => session.flush(),
@@ -146,14 +148,35 @@ if (!app.requestSingleInstanceLock()) {
     })
     drive.start()
 
-    const api = createApi({ dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow: () => mainWindow, applyUiScale }) as unknown as
+    let backedUp = false
+    // Auto update (installed copies only): downloads quietly; installs on the next close, or now if asked.
+    let updateReady: string | null = null
+    if (app.isPackaged) {
+      watchForUpdates((version) => {
+        updateReady = version
+        emit('update', version)
+      })
+    }
+    const restartToUpdate = async (): Promise<void> => {
+      if (!updateReady) return
+      exporter.cancel()
+      session.flush()
+      // the last backup happens here, so the installer never has to wait for it
+      await drive.backupOnQuit()
+      backedUp = true
+      installUpdateNow()
+    }
+
+    const api = createApi({
+      dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow: () => mainWindow, applyUiScale,
+      updateReady: () => updateReady, restartToUpdate,
+    }) as unknown as
       Record<string, (...args: unknown[]) => unknown>
     ipcMain.handle(IPC_CALL, (_event, method: string, args: unknown[]) => {
       if (!Object.hasOwn(api, method)) throw new Error(`unknown api method: ${method}`)
       return api[method](...args)
     })
 
-    let backedUp = false
     app.on('before-quit', (event) => {
       exporter.cancel()
       session.flush()

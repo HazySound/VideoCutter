@@ -9,6 +9,8 @@ venv_*/
 # --- PyInstaller 빌드 산출물 (build.py 로 재생성) ---
 build/
 dist/
+# desktop/build 는 설치 파일용 아이콘 (산출물 아님)
+!desktop/build/
 *.manifest
 
 # --- IDE / 로컬 툴 설정 ---
@@ -18,7 +20,8 @@ dist/
 
 # --- 런타임 데이터 (기기별) ---
 # VLC 런타임: 첫 실행 시 자동 다운로드됨 (core/vlc_bootstrap.py)
-data/vendor/
+# 작업 기록·썸네일: 영상 장면과 파일 경로가 들어 있어 올리지 않는다
+data/
 data/extract_cache/
 output/
 fonts/*

@@ -97,6 +97,9 @@ interface State {
   /** the Google Drive backup's state (null until first heard) */
   drive: DriveStatus | null
   setDrive: (status: DriveStatus) => void
+  /** a newer version that is downloaded and ready to install */
+  update: string | null
+  setUpdate: (version: string | null) => void
   notice: Notice | null
 
   setProject: (p: ProjectView | null) => void
@@ -291,6 +294,8 @@ export const useStore = create<State>((set, get) => {
     progress: null,
     drive: null,
     setDrive: (status) => set({ drive: status }),
+    update: null,
+    setUpdate: (version) => set({ update: version }),
     notice: null,
 
     setProject: apply,

@@ -216,6 +216,11 @@ export interface Api {
   /** Make a version what every PC follows. */
   driveMakeCurrent(name: string): Promise<boolean>
 
+  /** The newer version that is downloaded and ready to install, if any. */
+  updateReady(): Promise<string | null>
+  /** Close, install the downloaded version, and start again. */
+  restartToUpdate(): Promise<void>
+
   getSettings(): Promise<Settings>
   updateSettings(change: Partial<Settings>): Promise<Settings>
   /** Folder picker for `outputDir`. Returns the (possibly unchanged) settings. */
@@ -255,6 +260,8 @@ export interface AppEvents {
   project: ProjectView | null
   /** The Google Drive backup's state changed. */
   drive: DriveStatus
+  /** A newer version (this one) is downloaded and ready to install. */
+  update: string
 }
 
 /** What the preload script puts on `window.bridge`. */
