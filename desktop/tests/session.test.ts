@@ -1,5 +1,4 @@
 /** The project session against a real temp folder (fake probe, no ffmpeg). */
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -164,17 +163,11 @@ test('a project written by the Python version loads, and fields we do not manage
   expect(after.timeline.clips).toHaveLength(2)
 })
 
-test('video id matches the Python implementation byte for byte', () => {
-  const python = join(__dirname, '..', '..', 'venv', 'Scripts', 'python.exe')
-  if (!existsSync(python)) return // Python reference not available on this machine
+test('video id is the one the Python version gave the same file (so its work history is found again)', () => {
   const big = join(dir, 'big.bin')
   writeFileSync(big, Buffer.alloc(3 * 1024 * 1024 + 123, 7).map((_, i) => (i * 31) % 251))
-  for (const file of [video, big]) {
-    const expected = execFileSync(python, ['-c',
-      'import sys;sys.path.insert(0,sys.argv[2]);from core.video_id import compute_video_id as f;print(f(sys.argv[1]))',
-      file, join(__dirname, '..', '..')], { encoding: 'utf-8' }).trim()
-    expect(computeVideoId(file)).toBe(expected)
-  }
+  // computed once with the Python implementation (core/video_id.py) before it was removed
+  expect(computeVideoId(big)).toBe('sha1p:177779a9b2826822b97e04b0542e7501f01e9d91')
 })
 
 test('reset backs up what was there; a backup can be restored (and that is backed up too)', async () => {
