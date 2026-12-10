@@ -41,7 +41,7 @@ export default function Notice() {
             <span className="tnum text-xs text-ink-2">
               경과 {formatShort(progress.elapsedMs)}{progress.etaMs > 0 && `, 남은 시간 약 ${formatShort(progress.etaMs)}`}
             </span>
-            <Button label="작업 취소" variant="danger" onClick={() => void cancelExport()}>
+            <Button outlined label="작업 취소" variant="danger" onClick={() => void cancelExport()}>
               <span className="px-1">취소</span>
             </Button>
           </div>

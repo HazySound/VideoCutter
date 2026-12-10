@@ -23,7 +23,7 @@ npm run dist       # 설치 파일 → desktop/dist/VideoCutter-Setup-<버전>.e
 | 폴더 | 내용 |
 |---|---|
 | `core/` | 순수 로직: 타임라인, 추출 목록, 자막, ffmpeg 인자 만들기. Electron 과 화면에 의존하지 않고 테스트 대상의 대부분 |
-| `main/` | Electron 메인: 작업 저장(`session.ts`), 내보내기(`exportService.ts`, `jobs.ts`), 미리보기(`media.ts`), 구글 드라이브(`drive*.ts`, `google*.ts`), 자동 업데이트(`updater.ts`) |
+| `main/` | Electron 메인: 작업 저장(`session.ts`), 내보내기(`exportService.ts`, `jobs.ts`), 미리보기(`media.ts`, 옛 형식은 `mpvPreview.ts`), 구글 드라이브(`drive*.ts`, `google*.ts`), 자동 업데이트(`updater.ts`) |
 | `shared/api.ts` | 화면과 메인 사이의 약속. 화면이 부를 수 있는 것은 전부 여기에 적혀 있다 |
 | `preload/` | 화면에 `invoke` 통로 하나만 열어 준다 |
 | `renderer/src/` | React 화면. 상태는 `store.ts`, 공용 부품은 `components/controls.tsx` |
@@ -32,12 +32,23 @@ npm run dist       # 설치 파일 → desktop/dist/VideoCutter-Setup-<버전>.e
 
 ## 새 버전 내기
 
+설치 파일에 mpv 엔진이 들어가야 하므로, 처음 한 번 `desktop/native/README.md` 대로 준비한다.
+
 1. `desktop/package.json` 의 `version` 을 올린다.
 2. `npm run dist`
 3. 태그 `v<버전>` 으로 릴리즈를 만들고 `desktop/dist` 의 세 파일을 올린다:
    `VideoCutter-Setup-<버전>.exe`, `VideoCutter-Setup-<버전>.exe.blockmap`, `latest.yml`
 
 설치된 프로그램은 켤 때와 4시간마다 릴리즈를 확인해 새 버전을 받고, 끌 때(또는 "새 버전 설치" 버튼으로) 설치한다.
+
+## 라이선스
+
+GPL-3.0-or-later (`LICENSE`). 설치 파일에 아래 것들이 함께 들어간다.
+
+- mpv (libmpv, [shinchiro 빌드](https://github.com/shinchiro/mpv-winbuild-cmake)): GPL. 옛 형식 영상의 미리보기
+- FFmpeg (`ffmpeg-static`): GPL 빌드. 추출·내보내기
+- `desktop/native/mpv-addon`: [electron-mpv-video](https://github.com/yscoder/electron-mpv-video) 의 네이티브 모듈을 고쳐 씀, MIT (`desktop/native/mpv-addon/LICENSE`)
+- Pretendard 글꼴: SIL OFL 1.1
 
 ## 문서
 

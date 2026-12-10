@@ -37,7 +37,8 @@ export interface ProjectView {
 }
 
 export type OpenResult = { ok: true; project: ProjectView } | { ok: false; error: string }
-export type MediaUrlResult = { ok: true; url: string } | { ok: false; error: string }
+/** `mpv`: no URL; the mpv preview plays this source (src/shared/preview.ts) */
+export type MediaUrlResult = { ok: true; url: string } | { ok: true; mpv: true } | { ok: false; error: string }
 
 export interface Settings {
   /** folder exports go to (unless saveToSource) */
@@ -156,7 +157,7 @@ export interface Api {
   openVideo(path: string): Promise<OpenResult>
   /** Save and close the open video. */
   closeVideo(): Promise<void>
-  /** A URL the <video> element can play for this source (converted copy if needed). */
+  /** How to preview this source: a URL the <video> element can play (converted copy if needed), or mpv. */
   mediaUrl(sourceId: string, forceConvert?: boolean): Promise<MediaUrlResult>
 
   split(timelineMs: number): Edit
@@ -175,6 +176,7 @@ export interface Api {
   /** Extract list. Times are source ms of the primary video. */
   addSegment(startMs: number, endMs: number): Edit
   removeSegment(segmentId: string): Edit
+  removeSegments(segmentIds: string[]): Edit
   renameSegment(segmentId: string, title: string): Edit
   setSegmentTimes(segmentId: string, startMs: number, endMs: number): Edit
 
@@ -222,6 +224,9 @@ export interface Api {
   /** Make a version what every PC follows. */
   driveMakeCurrent(name: string): Promise<boolean>
 
+  appVersion(): Promise<string>
+  /** Look for a newer version now. Returns what to tell the user. */
+  checkForUpdate(): Promise<string>
   /** The newer version that is downloaded and ready to install, if any. */
   updateReady(): Promise<string | null>
   /** Close, install the downloaded version, and start again. */

@@ -16,6 +16,16 @@ export function watchForUpdates(onReady: (version: string) => void): void {
   setInterval(check, CHECK_EVERY_MS)
 }
 
+/** Look right now. A version = that newer one is being downloaded; null = this is the latest. */
+export async function checkForUpdateNow(): Promise<string | null | 'failed'> {
+  try {
+    const found = await autoUpdater.checkForUpdates()
+    return found?.isUpdateAvailable ? found.updateInfo.version : null
+  } catch {
+    return 'failed'
+  }
+}
+
 /** Close the app, install the downloaded version without questions, and start it again. */
 export function installUpdateNow(): void {
   autoUpdater.quitAndInstall(true, true)

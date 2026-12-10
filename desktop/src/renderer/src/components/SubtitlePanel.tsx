@@ -35,7 +35,7 @@ export default function SubtitlePanel() {
       </div>
       <div className="flex items-center py-1 pl-4 pr-2">
         <h2 className="mr-auto font-bold">자막 목록 ({track.cues.length}개)</h2>
-        <Button label="자막 파일(.ass)로 저장" disabled={track.cues.length === 0} onClick={() => void saveSubtitleFile()}>
+        <Button outlined label="자막 파일(.ass)로 저장" disabled={track.cues.length === 0} onClick={() => void saveSubtitleFile()}>
           <FileDown size={15} />
           <span className="pr-1 text-xs">파일로 저장</span>
         </Button>
@@ -86,7 +86,7 @@ function FileSubtitles() {
     return (
       <div className="flex items-center gap-1 px-3 pt-2 text-ink-2">
         <span className="mr-auto text-xs">자막 파일(.srt .smi .ass)이 있으면</span>
-        <Button label="자막 파일을 골라 이 영상에 얹습니다. 직접 쓴 자막과는 따로 관리됩니다" onClick={() => void importSubtitleFile()}>
+        <Button outlined label="자막 파일을 골라 이 영상에 얹습니다. 직접 쓴 자막과는 따로 관리됩니다" onClick={() => void importSubtitleFile()}>
           <FileUp size={15} />
           <span className="pr-1 text-xs">자막 파일 불러오기</span>
         </Button>
@@ -111,7 +111,7 @@ function FileSubtitles() {
         <span className="min-w-0 flex-1 truncate pl-1 text-xs text-ink-2" title={name || undefined}>
           {count}줄{name && ` · ${name}`}
         </span>
-        <Button label="파일 자막의 글꼴·크기·색·테두리·배경 (전체 공통)" active={styling} disabled={!on} onClick={() => setStyling(!styling)}>
+        <Button outlined label="파일 자막의 글꼴·크기·색·테두리·배경 (전체 공통)" active={styling} disabled={!on} onClick={() => setStyling(!styling)}>
           <span className="px-1 text-xs">스타일</span>
         </Button>
         <Button label="다른 자막 파일 불러오기 (지금 것과 바뀝니다)" onClick={() => void importSubtitleFile()}>
@@ -383,10 +383,11 @@ function CueEditor({ cue }: { cue: Cue }) {
         />
       </div>
       <div className="mt-1 flex gap-1">
-        <Button label="이 자막의 글꼴·크기·색·테두리·배경을 모든 자막에 똑같이 적용" onClick={() => void applyCueStyleToAll(cue.id)}>
+        <Button outlined label="이 자막의 글꼴·크기·색·테두리·배경을 모든 자막에 똑같이 적용" onClick={() => void applyCueStyleToAll(cue.id)}>
           <span className="px-1 text-xs">모든 자막에 적용</span>
         </Button>
         <Button
+          outlined
           label={picked ? '고른 글자에만 준 모양 지우기' : '글자마다 따로 준 모양 모두 지우기'}
           disabled={!local.spans}
           onClick={() => saveSpans(picked ? clearRange(local, from, to) : null)}

@@ -6,19 +6,21 @@ import { formatMs } from '../../../core/time'
 import { api } from '../lib/api'
 import { useStore } from '../store'
 import Button from './Button'
+import MpvVideo, { type PreviewPlayer } from './MpvVideo'
 import SubtitleOverlay from './SubtitleOverlay'
 
 /** choices for how far ← / → move, in seconds */
 const SEEK_STEPS = [1, 3, 5, 10, 30, 60]
 
 /**
- * The preview. It is a seek-sequencer: one <video> plays the source file while
+ * The preview. It is a seek-sequencer: one <video> (or, for files Chromium cannot
+ * play, an MpvVideo standing in for it) plays the source file while
  * we map its currentTime onto the edited timeline; when playback reaches a
  * clip's out-point we jump to the next clip's in-point. Nothing is rendered
  * until export, so edits show instantly.
  */
 export default function Stage() {
-  const videoRef = useRef<HTMLVideoElement>(null)
+  const videoRef = useRef<PreviewPlayer>(null)
   const project = useStore((s) => s.project)
   const playing = useStore((s) => s.playing)
   const playhead = useStore((s) => s.playhead)
@@ -26,6 +28,8 @@ export default function Stage() {
   const seekStepMs = useStore((s) => s.seekStepMs)
   const { setPlaying, setPlayhead, seekTo, setStatus, openVideo, setSeekStep } = useStore.getState()
   const [srcUrl, setSrcUrl] = useState('')
+  /** this video is played by mpv, not by a <video> */
+  const [useMpv, setUseMpv] = useState(false)
   const [ready, setReady] = useState(false)
   /** true between asking the video to seek and it arriving — playback math pauses meanwhile */
   const seeking = useRef(false)
@@ -36,18 +40,21 @@ export default function Stage() {
   const duration = totalDuration(clips)
   const primaryId = project?.timeline.primary
   const videoId = project?.videoId
+  const canvas = project ? effectiveCanvas(project.timeline) : null
 
   // A new video: ask the main process for something the <video> can play.
   useEffect(() => {
     let stale = false
     setReady(false)
     setSrcUrl('')
+    setUseMpv(false)
     triedConverting.current = false
     if (!primaryId) return
     void api.mediaUrl(primaryId).then((r) => {
       if (stale) return
-      if (r.ok) setSrcUrl(r.url)
-      else setStatus(r.error)
+      if (!r.ok) setStatus(r.error)
+      else if ('mpv' in r) setUseMpv(true)
+      else setSrcUrl(r.url)
     })
     return () => { stale = true }
   }, [videoId, primaryId, setStatus])
@@ -106,7 +113,6 @@ export default function Stage() {
     return () => cancelAnimationFrame(raf)
   }, [playing, setPlayhead, setPlaying])
 
-  const canvas = project ? effectiveCanvas(project.timeline) : null
   const frameMs = 1000 / (project?.timeline.fps || 30)
 
   return (
@@ -115,14 +121,14 @@ export default function Stage() {
         <div className="relative grid h-full place-items-center overflow-hidden rounded-2xl bg-mat shadow-soft">
           {srcUrl && (
             <video
-              ref={videoRef}
+              ref={(el) => { videoRef.current = el }}
               src={srcUrl}
               preload="auto"
               playsInline
               className="h-full w-full object-contain"
               onLoadedMetadata={() => setReady(true)}
               onSeeked={() => { seeking.current = false }}
-              onClick={() => setPlaying(!playing)}
+              onClick={() => useStore.getState().selectCue(null)}
               onError={() => {
                 // This PC can't play the file as it is (e.g. no decoder for it): ask once for a converted copy.
                 if (triedConverting.current || !primaryId) return setStatus('이 영상을 재생할 수 없습니다.')
@@ -130,10 +136,23 @@ export default function Stage() {
                 setReady(false)
                 void api.mediaUrl(primaryId, true).then((r) => {
                   if (useStore.getState().project?.timeline.primary !== primaryId) return
-                  if (r.ok) setSrcUrl(r.url)
-                  else setStatus(r.error)
+                  if (!r.ok) setStatus(r.error)
+                  else if ('mpv' in r) { setSrcUrl(''); setUseMpv(true) }
+                  else setSrcUrl(r.url)
                 })
               }}
+            />
+          )}
+          {useMpv && primaryId && canvas && (
+            <MpvVideo
+              ref={videoRef}
+              sourceId={primaryId}
+              aspect={canvas.width / canvas.height}
+              className="h-full w-full object-contain"
+              onReady={() => setReady(true)}
+              onSeeked={() => { seeking.current = false }}
+              onClick={() => useStore.getState().selectCue(null)}
+              onError={() => setStatus('이 영상을 재생할 수 없습니다.')}
             />
           )}
           {ready && <SubtitleOverlay />}

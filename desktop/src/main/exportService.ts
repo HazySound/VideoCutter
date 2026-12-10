@@ -132,7 +132,7 @@ export class ExportService {
     const stem = sanitizeName(basename(p.videoPath, extname(p.videoPath)))
     const name = uniqueName(stem, '.ass', (n) => existsSync(join(ready.outputDir, n)))
     try {
-      writeFileSync(join(ready.outputDir, name), toAss(track, p.primary.width, p.primary.height), 'utf-8')
+      writeFileSync(join(ready.outputDir, name), toAss(track, p.primary.width, p.primary.height, (f, b) => this.fonts.assFont(f, b)), 'utf-8')
     } catch (e) {
       return { ok: false, error: `자막 파일을 저장하지 못했습니다: ${e instanceof Error ? e.message : e}` }
     }
@@ -193,7 +193,7 @@ export class ExportService {
     const mixed = !usesOneFile(plan) || tl.canvas !== null
     const size = (mixed && effectiveCanvas(tl)) || { width: first.width || 1920, height: first.height || 1080 }
     const dir = mkdtempSync(join(tmpdir(), 'vc_burn_'))
-    writeFileSync(join(dir, 'subs.ass'), toAss(subtitles, size.width, size.height), 'utf-8')
+    writeFileSync(join(dir, 'subs.ass'), toAss(subtitles, size.width, size.height, (f, b) => this.fonts.assFont(f, b)), 'utf-8')
     this.fonts.collect(fontsUsed(subtitles), join(dir, 'fonts'))
     return {
       ...both({ assPath: 'subs.ass', fontsDir: 'fonts' }),

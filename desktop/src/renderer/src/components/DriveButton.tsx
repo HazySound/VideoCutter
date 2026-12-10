@@ -173,7 +173,7 @@ export default function DriveButton() {
                       {when(v.time)}
                       {i === 0 && <span className="ml-2 text-xs text-ink-3">최신</span>}
                     </span>
-                    <Button label="이 시점의 작업 기록으로 되돌리기" disabled={busy} onClick={() => setRestoring(v)}>
+                    <Button outlined label="이 시점의 작업 기록으로 되돌리기" disabled={busy} onClick={() => setRestoring(v)}>
                       <span className="px-1">복원</span>
                     </Button>
                   </li>

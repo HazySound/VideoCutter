@@ -39,7 +39,8 @@ const MAX_ZOOM = 80
 const TICK_STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000]
 
 type Drag =
-  | { kind: 'scrub' }
+  /** resume = it was playing when grabbed; paused while dragging, plays on from where it's dropped */
+  | { kind: 'scrub'; resume: boolean }
   /** offset = where in the mark's hit area it was grabbed, so it doesn't jump */
   | { kind: 'mark'; which: 'in' | 'out'; offset: number }
   | { kind: 'clip'; id: string; startX: number; moved: boolean; insertAt: number }
@@ -347,7 +348,7 @@ export default function Timeline() {
     } else if (y >= SUB_Y && y <= SUB_Y + SUB_H && subUnder(x)) {
       selectCue(subUnder(x)!.cue.id)
     } else if (y <= RULER_H || Math.abs(x - msToX(playhead)) <= 5) {
-      drag.current = { kind: 'scrub' }
+      drag.current = { kind: 'scrub', resume: useStore.getState().playing }
       setPlaying(false)
       seekTo(snapMs(xToMs(x)))
     } else if (i >= 0) {
@@ -381,6 +382,7 @@ export default function Timeline() {
     const d = drag.current
     drag.current = null
     setInsertLine(null)
+    if (d?.kind === 'scrub' && d.resume) setPlaying(true)
     if (d?.kind !== 'clip' || !d.moved) return
     const from = clips.findIndex((c) => c.id === d.id)
     const to = d.insertAt > from ? d.insertAt - 1 : d.insertAt
@@ -418,11 +420,11 @@ export default function Timeline() {
           <Magnet size={15} />
         </Button>
         <span className="mx-1 h-4 w-px bg-line" />
-        <Button label="재생 위치를 구간 시작으로" shortcut="[" disabled={!tl} onClick={() => setMark('in')}>
+        <Button outlined label="재생 위치를 구간 시작으로" shortcut="[" disabled={!tl} onClick={() => setMark('in')}>
           <span className="px-1">시작</span>
         </Button>
         <TimeField label="구간 시작 시간" value={shown?.in ?? null} disabled={!tl} onCommit={(ms) => typeMark('in', ms)} />
-        <Button label="재생 위치를 구간 끝으로" shortcut="]" disabled={!tl} onClick={() => setMark('out')}>
+        <Button outlined label="재생 위치를 구간 끝으로" shortcut="]" disabled={!tl} onClick={() => setMark('out')}>
           <span className="px-1">끝</span>
         </Button>
         <TimeField label="구간 끝 시간" value={shown?.out ?? null} disabled={!tl} onCommit={(ms) => typeMark('out', ms)} />

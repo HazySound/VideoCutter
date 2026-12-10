@@ -170,6 +170,19 @@ test('video id is the one the Python version gave the same file (so its work his
   expect(computeVideoId(big)).toBe('sha1p:177779a9b2826822b97e04b0542e7501f01e9d91')
 })
 
+test('several extract-list entries are removed in one step, and one undo brings them back', async () => {
+  const s = newSession()
+  await s.open(video)
+  const a = s.addSegment(100, 900)!
+  s.addSegment(1000, 1400)
+  const c = s.addSegment(1500, 2500)!
+  s.flush()
+  expect(s.removeSegments([a.id, c.id])).toBe(true)
+  expect(s.view()!.segments.map((x) => x.start_ms)).toEqual([1000])
+  expect(s.undo()).toBe(true)
+  expect(s.view()!.segments.map((x) => x.start_ms)).toEqual([100, 1000, 1500])
+})
+
 test('reset backs up what was there; a backup can be restored (and that is backed up too)', async () => {
   const s = newSession()
   await s.open(video)

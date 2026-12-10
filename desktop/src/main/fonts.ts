@@ -20,6 +20,8 @@ interface FontFiles {
 
 export class FontLibrary {
   private families: Map<string, FontFiles> | null = null
+  /** font file -> the name libass knows it by, when that isn't the family name */
+  private assNames = new Map<string, string>()
 
   /**
    * @param bundledDir the app's own Pretendard files
@@ -60,6 +62,7 @@ export class FontLibrary {
         // "@…" = the vertical-writing twin of a font
         if (!info || !info.korean || info.family.startsWith('@') || info.family === FONT_FAMILY) continue
         add(info.family, path, info.bold, installed)
+        if (info.assFamily !== info.family) this.assNames.set(path, info.assFamily)
       }
     }
     this.families = families
@@ -98,6 +101,13 @@ export class FontLibrary {
     const map = this.scan()
     const f = map.get(family) ?? map.get(FONT_FAMILY)!
     return (bold ? f.bold ?? f.regular : f.regular ?? f.bold)!
+  }
+
+  /** How an .ass script should ask for this family, so libass picks its file (see FontLookup). */
+  assFont(family: string, bold: boolean): { name: string; fakeBold: boolean } {
+    const f = this.scan().get(family)
+    if (!f) return { name: family, fakeBold: false }
+    return { name: this.assNames.get(this.pathFor(family, bold)) ?? family, fakeBold: bold && !f.bold }
   }
 
   /** A font file's bytes, for the window to draw a font Windows doesn't know. */

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CALL, IPC_EVENT, type Bridge } from '../shared/api'
+import { PREVIEW_PORT } from '../shared/preview'
 
 const bridge: Bridge = {
   invoke: (method, args) => ipcRenderer.invoke(IPC_CALL, method, args),
@@ -12,3 +13,6 @@ const bridge: Bridge = {
 }
 
 contextBridge.exposeInMainWorld('bridge', bridge)
+
+// The mpv preview's port goes straight to the page (ports cannot cross the bridge above).
+ipcRenderer.on(PREVIEW_PORT, (e) => window.postMessage(PREVIEW_PORT, '*', e.ports))

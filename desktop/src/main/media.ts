@@ -71,6 +71,11 @@ export class MediaLibrary {
     return this.urlFor(target)
   }
 
+  /** true = Chromium cannot play this file, nor a plain repackaged copy of it. */
+  async needsConverting(path: string): Promise<boolean> {
+    return playbackPlan(await probe(path)) === 'proxy'
+  }
+
   private async convert(path: string, cacheKey: string, plan: 'remux' | 'proxy'): Promise<string | undefined> {
     mkdirSync(this.proxyDir, { recursive: true })
     const dst = join(this.proxyDir, `${cacheKey.replace(/:/g, '_')}.${plan}.mp4`)

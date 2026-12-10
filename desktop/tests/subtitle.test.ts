@@ -5,7 +5,7 @@ import { expect, test } from 'vitest'
 import { readFontInfo } from '../src/core/fontFile'
 import {
   baseFor, charStyles, clearRange, DEFAULT_STYLE, emptyTrack, fontsUsed, retext, runsOf, styleRange, toAss,
-  trackFromSaved, type Cue, type SubtitleTrack,
+  trackFromSaved, type Cue, type SubtitleStyle, type SubtitleTrack,
 } from '../src/core/subtitle'
 import {
   cueDisplayRange, cueRows, deleteCueSpan, endAt, migrateToSourceAxis, newCueAt, startAt, trackPieces,
@@ -156,6 +156,41 @@ test('deleting one row of a scattered cue removes only that part', () => {
   expect(deleteCueSpan(t, c.id, 0, 99999)!.cues).toEqual([])
 })
 
+test('the .ass names each font the way the renderer knows its file', () => {
+  const t = track(cue(0, 1000, '가', { box_style: { ...DEFAULT_STYLE, font_family: 'Galmuri9', bold: false } }))
+  const ass = toAss(t, 100, 100, (family) => ({ name: family === 'Galmuri9' ? 'Galmuri9 Regular' : family, fakeBold: false }))
+  expect(ass).toContain('Style: Default,Pretendard,')
+  expect(ass).toContain('Style: Cue0,Galmuri9 Regular,')
+  expect(ass).toContain('{\\fnGalmuri9 Regular\\fs')
+})
+
+test('.ass: a bold with no bold file is thickened by a border in the text colour, over any outline or box', () => {
+  const noBoldFile = (name: string, bold: boolean) => ({ name, fakeBold: bold })
+  const lines = (style: Partial<SubtitleStyle>): string[] =>
+    toAss(track(cue(0, 1000, '가', { box_style: { ...DEFAULT_STYLE, font_size: 90, color: '#ff0000', ...style } })), 100, 100, noBoldFile)
+      .split('\n').filter((l) => /^(Dialogue|Style: Cue)/.test(l))
+
+  // 90pt = 120px, em 102px -> 1/32 em of extra stroke, half of it on each side
+  const [, plain, ...rest] = lines({ bold: true })
+  expect(rest).toEqual([])
+  expect(plain).toContain('\\b0\\i0\\bord1.59\\3c&H000000FF}가')
+
+  expect(lines({ bold: false })[1]).toContain('\\b0\\i0}가')
+
+  const [, under, over] = lines({ bold: true, outline_width: 3 })
+  expect(under.startsWith('Dialogue: 0,')).toBe(true)
+  expect(under.endsWith('\\b0\\i0\\bord4.59}가')).toBe(true)
+  expect(over.startsWith('Dialogue: 1,')).toBe(true)
+  expect(over.endsWith('\\bord1.59\\3c&H000000FF}가')).toBe(true)
+
+  const boxed = lines({ bold: true, box: true })
+  expect(boxed.filter((l) => l.startsWith('Style:')).map((l) => l.split(',')[0])).toEqual(['Style: Cue0', 'Style: Cue0Text'])
+  expect(boxed[2]).toContain(',Cue0,,')
+  expect(boxed[2].endsWith('\\b0\\i0}가')).toBe(true)
+  expect(boxed[3]).toContain(',Cue0Text,,')
+  expect(boxed[3].endsWith('\\bord1.59\\3c&H000000FF}가')).toBe(true)
+})
+
 const fromFile = (path: string) => {
   const bytes = readFileSync(path)
   return readFontInfo((offset, length) => bytes.subarray(offset, offset + length))
@@ -163,14 +198,14 @@ const fromFile = (path: string) => {
 
 test('font files: family name (Korean preferred), bold face, Korean support', () => {
   const fonts = join(__dirname, '..', 'resources', 'fonts')
-  expect(fromFile(join(fonts, 'Pretendard-Regular.ttf'))).toEqual({ family: 'Pretendard', bold: false, korean: true })
-  expect(fromFile(join(fonts, 'Pretendard-Bold.ttf'))).toEqual({ family: 'Pretendard', bold: true, korean: true })
+  expect(fromFile(join(fonts, 'Pretendard-Regular.ttf'))).toEqual({ family: 'Pretendard', assFamily: 'Pretendard', bold: false, korean: true })
+  expect(fromFile(join(fonts, 'Pretendard-Bold.ttf'))).toEqual({ family: 'Pretendard', assFamily: 'Pretendard', bold: true, korean: true })
   expect(readFontInfo(() => new Uint8Array(4))).toBeNull()
 
   const win = join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts')
   if (existsSync(join(win, 'malgun.ttf'))) {
-    expect(fromFile(join(win, 'malgun.ttf'))).toEqual({ family: '맑은 고딕', bold: false, korean: true })
-    expect(fromFile(join(win, 'malgunbd.ttf'))).toEqual({ family: '맑은 고딕', bold: true, korean: true })
+    expect(fromFile(join(win, 'malgun.ttf'))).toEqual({ family: '맑은 고딕', assFamily: 'Malgun Gothic', bold: false, korean: true })
+    expect(fromFile(join(win, 'malgunbd.ttf'))).toEqual({ family: '맑은 고딕', assFamily: 'Malgun Gothic', bold: true, korean: true })
   }
   if (existsSync(join(win, 'arial.ttf'))) expect(fromFile(join(win, 'arial.ttf'))!.korean).toBe(false)
 })

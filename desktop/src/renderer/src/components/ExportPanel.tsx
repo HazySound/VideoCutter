@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { AlertDialog } from 'radix-ui'
 import { FolderOpen, Pencil, Scissors, X } from 'lucide-react'
 import { sourceRangeOnTimeline } from '../../../core/extractPlan'
 import type { Segment } from '../../../core/segments'
@@ -9,7 +10,7 @@ import { useStore } from '../store'
 import BigButton from './BigButton'
 import Button from './Button'
 import HistoryButtons from './HistoryButtons'
-import { Slider, Toggle } from './controls'
+import { DIALOG_BUTTON, DIALOG_OVERLAY, DIALOG_PANEL, Slider, Toggle } from './controls'
 
 /** Right panel, "추출 목록" tab: ranges to save as separate files, and where they are saved. */
 export default function ExportPanel() {
@@ -18,18 +19,22 @@ export default function ExportPanel() {
   const unchecked = useStore((s) => s.unchecked)
   const editingSegment = useStore((s) => s.editingSegment)
   const addedSegment = useStore((s) => s.addedSegment)
+  const [askingRemove, setAskingRemove] = useState(false)
   if (!project) return null
 
   const chosen = project.segments.filter((s) => !unchecked.includes(s.id)).length
   const total = project.segments.length
-  const { exportSegments, setAllSegmentsChecked, clearMarks } = useStore.getState()
+  const { exportSegments, setAllSegmentsChecked, removeCheckedSegments, clearMarks } = useStore.getState()
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 py-1 pl-4 pr-2">
         <h2 className="mr-auto font-bold">추출 목록 ({total}개)</h2>
-        {total > 0 && (
-          <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
+        <HistoryButtons kind="segments" canReset={total > 0} />
+      </div>
+      {total > 0 && (
+        <div className="flex items-center pb-1 pl-4 pr-2">
+          <label className="mr-auto flex cursor-pointer items-center gap-1.5 text-ink-2">
             <input
               type="checkbox"
               checked={chosen === total}
@@ -39,9 +44,29 @@ export default function ExportPanel() {
             />
             전체 선택
           </label>
-        )}
-        <HistoryButtons kind="segments" canReset={total > 0} />
-      </div>
+          <Button outlined label="체크한 구간을 목록에서 한꺼번에 빼기" variant="danger" disabled={chosen === 0 || !!progress} onClick={() => setAskingRemove(true)}>
+            <X size={15} />
+            <span className="pr-1 text-xs">선택한 구간 빼기{chosen > 0 && ` (${chosen}개)`}</span>
+          </Button>
+          <AlertDialog.Root open={askingRemove} onOpenChange={setAskingRemove}>
+            <AlertDialog.Portal>
+              <AlertDialog.Overlay className={DIALOG_OVERLAY} />
+              <AlertDialog.Content className={DIALOG_PANEL}>
+                <AlertDialog.Title className="font-bold">체크한 구간 {chosen}개를 목록에서 뺄까요?</AlertDialog.Title>
+                <AlertDialog.Description className="mt-1 text-ink-2">
+                  이미 저장한 영상 파일은 지워지지 않습니다. 되돌리기(Ctrl+Z)로 다시 살릴 수 있습니다.
+                </AlertDialog.Description>
+                <div className="mt-5 flex justify-end gap-2">
+                  <AlertDialog.Cancel className={`${DIALOG_BUTTON} bg-raised hover:bg-line`}>취소</AlertDialog.Cancel>
+                  <AlertDialog.Action className={`${DIALOG_BUTTON} bg-danger text-white hover:brightness-110`} onClick={() => void removeCheckedSegments()}>
+                    빼기
+                  </AlertDialog.Action>
+                </div>
+              </AlertDialog.Content>
+            </AlertDialog.Portal>
+          </AlertDialog.Root>
+        </div>
+      )}
       {/* clicking the empty part of the list lets go of the entry being adjusted */}
       <ol
         className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2"
@@ -197,7 +222,7 @@ function OutputSettings() {
           <div className="text-xs text-ink-3">저장 위치</div>
           <div className="truncate" title={folder}>{folder}</div>
         </div>
-        <Button label="저장 폴더 바꾸기" disabled={settings.saveToSource} onClick={() => void chooseOutputDir()}>
+        <Button outlined label="저장 폴더 바꾸기" disabled={settings.saveToSource} onClick={() => void chooseOutputDir()}>
           <span className="px-1">변경</span>
         </Button>
         <Button label="저장 폴더 열기" onClick={() => void api.openOutputDir().then((problem) => problem && useStore.getState().setStatus(problem))}>

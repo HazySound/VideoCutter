@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { AArrowDown, AArrowUp, Download, FolderOpen, Redo2, Scissors, Undo2, X } from 'lucide-react'
 import { UI_SCALE_MAX, UI_SCALE_MIN } from '../../../shared/api'
 import { api } from '../lib/api'
@@ -17,16 +18,29 @@ export default function TitleBar() {
   const exporting = useStore((s) => s.progress !== null)
   const update = useStore((s) => s.update)
   const scale = useStore((s) => s.settings?.uiScale ?? 1)
-  const { stepUiScale } = useStore.getState()
+  const { stepUiScale, setStatus } = useStore.getState()
+  const [version, setVersion] = useState('')
+  const [checking, setChecking] = useState(false)
+  useEffect(() => void api.appVersion().then(setVersion), [])
+  const checkForUpdate = (): void => {
+    setChecking(true)
+    setStatus('새 버전이 있는지 확인하는 중입니다…')
+    void api.checkForUpdate().then(setStatus).finally(() => setChecking(false))
+  }
 
   return (
     <header className="drag flex h-11 shrink-0 items-center gap-1 border-b border-line pl-3 pr-[calc(150px/var(--zoom,1))]">
-      <div className="mr-3 flex items-center gap-2 font-bold">
+      <div className="flex items-center gap-2 font-bold">
         <span className="grid h-6 w-6 place-items-center rounded-md bg-accent text-white">
           <Scissors size={14} />
         </span>
         VideoCutter
       </div>
+      <span className="mr-2">
+        <Button label="지금 버전입니다. 누르면 새 버전이 있는지 확인합니다" disabled={checking || !version} onClick={checkForUpdate}>
+          <span className="tnum text-xs text-ink-2">v{version}</span>
+        </Button>
+      </span>
       <Button label="영상 열기" shortcut="Ctrl+O" disabled={exporting} onClick={() => void openVideo()}>
         <FolderOpen size={16} />
         <span className="pr-1">열기</span>

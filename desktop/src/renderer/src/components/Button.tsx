@@ -13,6 +13,8 @@ interface Props {
   active?: boolean
   /** 'primary' = the one filled, accent-coloured action in a group */
   variant?: 'plain' | 'primary' | 'danger'
+  /** draw a border, so a button that is only words doesn't read as a label */
+  outlined?: boolean
   children: ReactNode
 }
 
@@ -23,7 +25,7 @@ const LOOK = {
 }
 
 /** The app's button: icon and/or text, always with a tooltip naming the action. */
-export default function Button({ label, shortcut, onClick, disabled, active, variant = 'plain', children }: Props) {
+export default function Button({ label, shortcut, onClick, disabled, active, variant = 'plain', outlined, children }: Props) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>
@@ -36,6 +38,7 @@ export default function Button({ label, shortcut, onClick, disabled, active, var
           whileTap={disabled ? undefined : { scale: 0.94 }}
           className={`no-drag flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg px-2 transition-colors
             disabled:pointer-events-none disabled:opacity-35
+            ${outlined ? 'border border-ink-3 shadow-soft' : ''}
             ${active ? 'bg-accent-soft text-accent' : LOOK[variant]}`}
         >
           {children}

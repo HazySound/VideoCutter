@@ -246,11 +246,11 @@ export function assTime(ms: number): string {
 
 const assFontSize = (style: SubtitleStyle): number => Math.round(style.font_size * PT_TO_PX)
 
-function styleLine(name: string, s: SubtitleStyle): string {
+function styleLine(name: string, s: SubtitleStyle, font: FontLookup): string {
   // BorderStyle 3 fills a box with OutlineColour, padded by the Outline value;
   // a box and a text outline can't both be drawn, so the box wins.
   return 'Style: ' + [
-    name, s.font_family, assFontSize(s),
+    name, font(s.font_family, s.bold).name, assFontSize(s),
     assColor(s.color), assColor(s.color),
     s.box ? assColor(s.box_color, s.box_opacity) : assColor(s.outline_color),
     assColor('#000000', 0),
@@ -267,26 +267,67 @@ const assText = (text: string): string => text
   .replace(/[{}]/g, (m) => `\\${m}`)
   .replace(/\r\n|\n/g, '\\N')
 
+/**
+ * How the script should ask for a font. `name` = what the renderer finds its file by
+ * (see FontInfo.assFamily). `fakeBold` = bold is wanted but the family has no bold file.
+ */
+export type FontLookup = (family: string, bold: boolean) => { name: string; fakeBold: boolean }
+
+/**
+ * Half the extra stroke the preview (Chromium) draws for a bold with no bold file,
+ * in output pixels: 1/24 em at 9px, easing to 1/32 em from 36px up (measured; it is
+ * Skia's fake bold). libass's own fake bold is about half of that, so the script
+ * draws it itself, as a border in the text's colour.
+ */
+function fakeBoldBorder(s: SubtitleStyle): number {
+  const em = assFontSize(s) * 0.85 // the preview's EM_PER_LINE
+  const t = Math.max(0, Math.min(1, (em - 9) / 27))
+  return Math.round(em * (1 / 24 + t * (1 / 32 - 1 / 24)) / 2 * 100) / 100
+}
+
 /** The .ass script for a track whose cue times are already those of the output video. */
-export function toAss(track: SubtitleTrack, width: number, height: number): string {
+export function toAss(track: SubtitleTrack, width: number, height: number, font: FontLookup = (name) => ({ name, fakeBold: false })): string {
   const w = Math.max(1, Math.trunc(width))
   const h = Math.max(1, Math.trunc(height))
   const cues = track.cues.slice().sort((a, b) => a.start_ms - b.start_ms)
-  const styles = [styleLine('Default', track.style)]
-  const events = cues.map((c, i) => {
+  const styles = [styleLine('Default', track.style, font)]
+  const events = cues.flatMap((c, i) => {
     const base = baseFor(track, c)
     let styleName = 'Default'
     if (c.box_style) {
       styleName = `Cue${i}`
-      styles.push(styleLine(styleName, base))
+      styles.push(styleLine(styleName, base, font))
     }
     // \an5 = the position is the centre of the text
     const pos = c.x !== null && c.y !== null ? `{\\an5\\pos(${Math.round(c.x * w)},${Math.round(c.y * h)})}` : ''
-    const body = runsOf(c).map((run) => {
+    const runs = runsOf(c).map((run) => {
       const s = runStyle(base, run.style)
-      return `{\\fn${s.font_family}\\fs${assFontSize(s)}\\c${assColor(s.color)}\\b${s.bold ? 1 : 0}\\i${s.italic ? 1 : 0}}${assText(run.text)}`
-    }).join('')
-    return `Dialogue: 0,${assTime(c.start_ms)},${assTime(c.end_ms)},${styleName},,0,0,0,,${pos}${body}`
+      const f = font(s.font_family, s.bold)
+      return { s, f, text: assText(run.text), extra: f.fakeBold ? fakeBoldBorder(s) : 0 }
+    })
+    const faked = runs.some((r) => r.extra > 0)
+    const outline = base.box ? 0 : Math.trunc(base.outline_width)
+    /** border: undefined = leave the style's; else this width (in the text's colour when `fill`) */
+    const line = (layer: number, style: string, border: (extra: number) => number | undefined, fill: boolean): string =>
+      `Dialogue: ${layer},${assTime(c.start_ms)},${assTime(c.end_ms)},${style},,0,0,0,,${pos}` + runs.map(({ s, f, text, extra }) => {
+        const b = border(extra)
+        const edge = b === undefined ? '' : `\\bord${b}` + (fill ? `\\3c${assColor(s.color)}` : '')
+        return `{\\fn${f.name}\\fs${assFontSize(s)}\\c${assColor(s.color)}\\b${s.bold && !f.fakeBold ? 1 : 0}\\i${s.italic ? 1 : 0}${edge}}${text}`
+      }).join('')
+    if (!faked) return [line(0, styleName, () => undefined, false)]
+    // nothing around the text: the thickening border is all there is
+    if (!base.box && outline === 0) return [line(0, styleName, (extra) => extra, true)]
+    // an outline or a box sits around the text: draw that (grown by the thickening) underneath,
+    // and the thickened text again on top of it
+    let top = styleName
+    if (base.box) {
+      top = `${styleName}Text`
+      styles.push(styleLine(top, { ...base, box: false, outline_width: 0 }, font))
+    }
+    return [
+      line(0, styleName, (extra) => (base.box ? undefined : outline + extra), false),
+      line(1, top, (extra) => extra, true),
+    ]
   })
   return [
     '[Script Info]',

@@ -9,6 +9,7 @@ import type { ExportService } from './exportService'
 import type { FontLibrary } from './fonts'
 import { runFfmpeg } from './ffmpeg'
 import type { MediaLibrary } from './media'
+import type { MpvPreview } from './mpvPreview'
 import type { DriveService } from './driveService'
 import type { GoogleAuth } from './googleAuth'
 import { findOldDataDir, importOldVideos, readOldGoogleToken, readOldSettings } from './oldData'
@@ -22,6 +23,7 @@ export interface ApiDeps {
   dataDir: string
   session: ProjectSession
   media: MediaLibrary
+  mpv: MpvPreview
   settings: SettingsStore
   applyUiScale: (scale: number) => void
   exporter: ExportService
@@ -29,6 +31,8 @@ export interface ApiDeps {
   auth: GoogleAuth
   drive: DriveService
   getWindow: () => BrowserWindow | null
+  version: string
+  checkForUpdate: () => Promise<string>
   updateReady: () => string | null
   restartToUpdate: () => Promise<void>
 }
@@ -46,7 +50,7 @@ export function presentProject(session: ProjectSession, media: MediaLibrary): Pr
   return { ...view, thumbnails }
 }
 
-export function createApi({ dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow, applyUiScale, updateReady, restartToUpdate }: ApiDeps): Api {
+export function createApi({ dataDir, session, media, mpv, settings, exporter, fonts, auth, drive, getWindow, applyUiScale, version, checkForUpdate, updateReady, restartToUpdate }: ApiDeps): Api {
   const present = (): ProjectView | null => presentProject(session, media)
   /** Run an edit, then answer with the fresh project. */
   const edit = async (change: () => unknown): Promise<ProjectView | null> => {
@@ -117,6 +121,8 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
     mediaUrl: async (sourceId, forceConvert = false) => {
       const source = session.current && findSource(session.current.timeline, sourceId)
       if (!source) return { ok: false, error: '영상을 찾을 수 없습니다.' }
+      // what Chromium cannot play, mpv plays as it is: nothing to convert, nothing to wait for
+      if (mpv.available && (forceConvert || await media.needsConverting(source.path))) return { ok: true, mpv: true }
       const url = await media.playableUrl(source.path, source.video_id || source.id, forceConvert)
       return url ? { ok: true, url } : { ok: false, error: '이 영상은 미리보기용으로 변환할 수 없습니다.' }
     },
@@ -138,6 +144,7 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
       if (added) await makeThumbnail(added.id, added.start_ms)
     }),
     removeSegment: (id) => edit(() => session.removeSegment(id)),
+    removeSegments: (ids) => edit(() => session.removeSegments(ids)),
     renameSegment: (id, title) => edit(() => session.renameSegment(id, title)),
     setSegmentTimes: (id, startMs, endMs) => edit(async () => {
       if (session.setSegmentTimes(id, startMs, endMs)) await makeThumbnail(id, Math.min(startMs, endMs))
@@ -189,6 +196,8 @@ export function createApi({ dataDir, session, media, settings, exporter, fonts, 
     driveRestore: (name) => drive.restore(name),
     driveMakeCurrent: (name) => drive.makeCurrent(name),
 
+    appVersion: async () => version,
+    checkForUpdate,
     updateReady: async () => updateReady(),
     restartToUpdate,
 

@@ -253,6 +253,11 @@ export class ProjectSession {
     return this.editSegments((segs) => removeSegment(segs, id))
   }
 
+  /** Remove several at once: one change, so one Ctrl+Z brings them all back. */
+  removeSegments(ids: string[]): boolean {
+    return this.editSegments((segs) => ids.reduce(removeSegment, segs))
+  }
+
   /** Empty the extract list (backed up first; the cut history is kept). */
   resetSegments(): boolean {
     if (this.project) this.backupCurrent(this.project, 'segments')

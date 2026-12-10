@@ -3,6 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { IPC_CALL, IPC_EVENT, PANEL_WIDTH, type AppEvents } from '../shared/api'
+import { findSource } from '../core/timeline'
 import { createApi, presentProject } from './api'
 import { DriveService } from './driveService'
 import { DriveSync } from './driveSync'
@@ -13,9 +14,10 @@ import { GoogleAuth, readOAuthClient, type TokenStore } from './googleAuth'
 import { AppDataFolder } from './googleDrive'
 import { JobRunner, type CpuQuestion } from './jobs'
 import { MediaLibrary, registerMediaScheme } from './media'
+import { MpvPreview } from './mpvPreview'
 import { ProjectSession } from './session'
 import { SettingsStore } from './settings'
-import { installUpdateNow, watchForUpdates } from './updater'
+import { checkForUpdateNow, installUpdateNow, watchForUpdates } from './updater'
 import { computeVideoId } from './videoId'
 import { loadWindowState, rememberWindowState } from './windowState'
 
@@ -113,12 +115,15 @@ if (!app.requestSingleInstanceLock()) {
     const session = new ProjectSession({ dataDir, probe, videoId: computeVideoId })
     const media = new MediaLibrary(join(dataDir, 'proxy'), (text) => emit('status', text))
     media.serve()
+    // installed: real files beside the app (libass reads the fonts from disk, not from inside the archive)
+    const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
+    const mpv = new MpvPreview(
+      app.isPackaged ? join(resources, 'mpv', 'mpv_addon.node') : join(app.getAppPath(), 'native/mpv-addon/build/Release/mpv_addon.node'),
+      (sourceId) => (session.current ? findSource(session.current.timeline, sourceId)?.path : undefined))
 
     const settings = new SettingsStore(join(dataDir, 'settings.json'), {
       outputDir: join(app.getPath('videos'), 'VideoCutter'), saveToSource: false, preciseCut: true, snap: true, uiScale: 1, panelWidth: PANEL_WIDTH,
     })
-    // installed: real files beside the app (libass reads the fonts from disk, not from inside the archive)
-    const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
     const fonts = new FontLibrary(join(resources, 'fonts'), join(app.getPath('userData'), 'fonts'))
     const exporter = new ExportService(session, settings, new JobRunner(), fonts,
       (progress) => emit('progress', progress),
@@ -159,6 +164,15 @@ if (!app.requestSingleInstanceLock()) {
         emit('update', version)
       })
     }
+    const checkForUpdate = async (): Promise<string> => {
+      if (!app.isPackaged) return '설치한 프로그램에서만 새 버전을 확인합니다.'
+      if (updateReady) return `새 버전(${updateReady})이 준비됐습니다. 위의 "새 버전 설치"를 누르거나 프로그램을 끄면 설치됩니다.`
+      const found = await checkForUpdateNow()
+      if (found === 'failed') return '새 버전을 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.'
+      return found
+        ? `새 버전(${found})을 받는 중입니다. 다 받으면 위에 "새 버전 설치" 버튼이 나옵니다.`
+        : `지금 버전(${app.getVersion()})이 최신입니다.`
+    }
     const restartToUpdate = async (): Promise<void> => {
       if (!updateReady) return
       exporter.cancel()
@@ -170,8 +184,8 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     const api = createApi({
-      dataDir, session, media, settings, exporter, fonts, auth, drive, getWindow: () => mainWindow, applyUiScale,
-      updateReady: () => updateReady, restartToUpdate,
+      dataDir, session, media, mpv, settings, exporter, fonts, auth, drive, getWindow: () => mainWindow, applyUiScale,
+      version: app.getVersion(), checkForUpdate, updateReady: () => updateReady, restartToUpdate,
     }) as unknown as
       Record<string, (...args: unknown[]) => unknown>
     ipcMain.handle(IPC_CALL, (_event, method: string, args: unknown[]) => {
@@ -180,6 +194,7 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     app.on('before-quit', (event) => {
+      mpv.close() // or its sound would play on
       exporter.cancel()
       session.flush()
       if (backedUp) return
@@ -189,6 +204,9 @@ if (!app.requestSingleInstanceLock()) {
       void drive.backupOnQuit().finally(() => app.quit())
     })
     createWindow(() => settings.get().uiScale)
+    const win = mainWindow!
+    win.webContents.on('did-finish-load', () => mpv.connect(win.webContents))
+    win.on('closed', () => mpv.close())
   })
 
   app.on('window-all-closed', () => app.quit())

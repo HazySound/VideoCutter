@@ -139,6 +139,8 @@ interface State {
   /** Jump to an extract-list entry and load its range into the marks for adjusting. */
   selectSegment: (id: string) => void
   removeSegment: (id: string) => Promise<void>
+  /** Take every ticked entry off the extract list. */
+  removeCheckedSegments: () => Promise<void>
   renameSegment: (id: string, title: string) => Promise<void>
   toggleSegment: (id: string) => void
   /** Tick or untick every extract-list entry. */
@@ -419,6 +421,11 @@ export const useStore = create<State>((set, get) => {
       seekTo(at.start)
     },
     removeSegment: (id) => edit(() => api.removeSegment(id)),
+    removeCheckedSegments: () => {
+      const { project, unchecked } = get()
+      const ids = (project?.segments ?? []).filter((s) => !unchecked.includes(s.id)).map((s) => s.id)
+      return edit(() => api.removeSegments(ids))
+    },
     renameSegment: (id, title) => edit(() => api.renameSegment(id, title)),
     toggleSegment: (id) => {
       const { unchecked } = get()

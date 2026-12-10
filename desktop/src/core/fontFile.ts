@@ -13,6 +13,8 @@ export type ReadAt = (offset: number, length: number) => Uint8Array
 
 export interface FontInfo {
   family: string
+  /** the name libass finds this file by (name 1; it doesn't look at name 16, which `family` prefers) */
+  assFamily: string
   bold: boolean
   /** has a glyph for a Korean syllable */
   korean: boolean
@@ -126,5 +128,5 @@ export function readFontInfo(read: ReadAt): FontInfo | null {
   const family = pickName(names, [16, 1], true)
   if (!family) return null
   const style = pickName(names, [17, 2], false)
-  return { family, bold: /bold/i.test(style), korean: hasGlyph(read(cmap.offset, cmap.length), HAN) }
+  return { family, assFamily: pickName(names, [1], false) || family, bold: /bold/i.test(style), korean: hasGlyph(read(cmap.offset, cmap.length), HAN) }
 }
