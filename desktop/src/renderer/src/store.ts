@@ -9,7 +9,7 @@ import { sourceRangeOnTimeline, sourceTimeOnTimeline, timelineRangeToSource } fr
 import { locate, sourceKey, totalDuration, type Timeline } from '../../core/timeline'
 import { FONT_FAMILY, type SubtitleStyle, type TextSpan } from '../../core/subtitle'
 import type {
-  BackupKind, CueRetime, FontEntry, DriveStatus, JobProgress, JobResult, OpenResult, ProjectView, Settings,
+  BackupKind, CueRetime, FontEntry, DriveStatus, JobProgress, JobResult, OpenResult, ProjectView, Settings, UpdateOffer,
 } from '../../shared/api'
 import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../../shared/api'
 import { api } from './lib/api'
@@ -98,8 +98,11 @@ interface State {
   drive: DriveStatus | null
   setDrive: (status: DriveStatus) => void
   /** a newer version that is downloaded and ready to install */
-  update: string | null
-  setUpdate: (version: string | null) => void
+  /** a newer version that is out, and whether its dialog is showing */
+  update: UpdateOffer | null
+  updateOpen: boolean
+  setUpdateOpen: (open: boolean) => void
+  setUpdate: (offer: UpdateOffer | null) => void
   notice: Notice | null
 
   setProject: (p: ProjectView | null) => void
@@ -305,7 +308,9 @@ export const useStore = create<State>((set, get) => {
     drive: null,
     setDrive: (status) => set({ drive: status }),
     update: null,
-    setUpdate: (version) => set({ update: version }),
+    updateOpen: false,
+    setUpdate: (offer) => set({ update: offer, updateOpen: offer !== null }),
+    setUpdateOpen: (open) => set({ updateOpen: open }),
     notice: null,
 
     setProject: apply,

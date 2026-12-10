@@ -225,12 +225,15 @@ export interface Api {
   driveMakeCurrent(name: string): Promise<boolean>
 
   appVersion(): Promise<string>
-  /** Look for a newer version now. Returns what to tell the user. */
-  checkForUpdate(): Promise<string>
-  /** The newer version that is downloaded and ready to install, if any. */
-  updateReady(): Promise<string | null>
-  /** Close, install the downloaded version, and start again. */
-  restartToUpdate(): Promise<void>
+  /** Look for a newer version now. One found = an `update` event, and null here; else what to tell the user. */
+  checkForUpdate(): Promise<string | null>
+  /** The newer version found so far, if any (looked for once, right after the app starts). */
+  updateOffer(): Promise<UpdateOffer | null>
+  /**
+   * Download the offered version (progress comes as `updateProgress`), then close and
+   * install it. Returns only if that failed, with what to tell the user.
+   */
+  startUpdate(): Promise<string | null>
 
   getSettings(): Promise<Settings>
   updateSettings(change: Partial<Settings>): Promise<Settings>
@@ -264,6 +267,12 @@ export interface DriveVersion {
   time: string
 }
 
+/** A newer version, and what its release says changed (plain text, may be empty). */
+export interface UpdateOffer {
+  version: string
+  notes: string
+}
+
 /** Messages pushed from the main process to the window. */
 export interface AppEvents {
   /** One-line progress text for the status bar ('' clears it). */
@@ -274,8 +283,10 @@ export interface AppEvents {
   project: ProjectView | null
   /** The Google Drive backup's state changed. */
   drive: DriveStatus
-  /** A newer version (this one) is downloaded and ready to install. */
-  update: string
+  /** A newer version is out. */
+  update: UpdateOffer
+  /** How much of the update is downloaded, 0–100. */
+  updateProgress: number
 }
 
 /** What the preload script puts on `window.bridge`. */

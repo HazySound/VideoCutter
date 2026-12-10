@@ -2,7 +2,7 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
-import { IPC_CALL, IPC_EVENT, PANEL_WIDTH, type AppEvents } from '../shared/api'
+import { IPC_CALL, IPC_EVENT, PANEL_WIDTH, type AppEvents, type UpdateOffer } from '../shared/api'
 import { findSource } from '../core/timeline'
 import { createApi, presentProject } from './api'
 import { DriveService } from './driveService'
@@ -17,7 +17,7 @@ import { MediaLibrary, registerMediaScheme } from './media'
 import { MpvPreview } from './mpvPreview'
 import { ProjectSession } from './session'
 import { SettingsStore } from './settings'
-import { checkForUpdateNow, installUpdateNow, watchForUpdates } from './updater'
+import { downloadUpdate, findUpdate, installUpdateNow } from './updater'
 import { computeVideoId } from './videoId'
 import { loadWindowState, rememberWindowState } from './windowState'
 
@@ -156,36 +156,42 @@ if (!app.requestSingleInstanceLock()) {
     drive.start()
 
     let backedUp = false
-    // Auto update (installed copies only): downloads quietly; installs on the next close, or now if asked.
-    let updateReady: string | null = null
-    if (app.isPackaged) {
-      watchForUpdates((version) => {
-        updateReady = version
-        emit('update', version)
-      })
-    }
-    const checkForUpdate = async (): Promise<string> => {
-      if (!app.isPackaged) return '설치한 프로그램에서만 새 버전을 확인합니다.'
-      if (updateReady) return `새 버전(${updateReady})이 준비됐습니다. 위의 "새 버전 설치"를 누르거나 프로그램을 끄면 설치됩니다.`
-      const found = await checkForUpdateNow()
-      if (found === 'failed') return '새 버전을 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.'
+    // Updates (installed copies only): looked for once, right after starting, and when the version label is clicked.
+    // Nothing is downloaded until the user says so.
+    let offer: UpdateOffer | null = null
+    const lookForUpdate = async (): Promise<UpdateOffer | null | 'failed'> => {
+      const found = await findUpdate()
+      if (found && found !== 'failed') {
+        offer = found
+        emit('update', found)
+      }
       return found
-        ? `새 버전(${found})을 받는 중입니다. 다 받으면 위에 "새 버전 설치" 버튼이 나옵니다.`
-        : `지금 버전(${app.getVersion()})이 최신입니다.`
     }
-    const restartToUpdate = async (): Promise<void> => {
-      if (!updateReady) return
+    if (app.isPackaged) void lookForUpdate()
+    const checkForUpdate = async (): Promise<string | null> => {
+      if (!app.isPackaged) return '설치한 프로그램에서만 새 버전을 확인합니다.'
+      const found = await lookForUpdate()
+      if (found === 'failed') return '새 버전을 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.'
+      return found ? null : `지금 버전(${app.getVersion()})이 최신입니다.`
+    }
+    const startUpdate = async (): Promise<string | null> => {
+      if (!offer) return '받을 새 버전이 없습니다.'
+      if (!(await downloadUpdate((percent) => emit('updateProgress', percent)))) {
+        return '새 버전을 내려받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 해 주세요.'
+      }
+      emit('updateProgress', 100)
       exporter.cancel()
       session.flush()
       // the last backup happens here, so the installer never has to wait for it
       await drive.backupOnQuit()
       backedUp = true
       installUpdateNow()
+      return null
     }
 
     const api = createApi({
       dataDir, session, media, mpv, settings, exporter, fonts, auth, drive, getWindow: () => mainWindow, applyUiScale,
-      version: app.getVersion(), checkForUpdate, updateReady: () => updateReady, restartToUpdate,
+      version: app.getVersion(), checkForUpdate, updateOffer: () => offer, startUpdate,
     }) as unknown as
       Record<string, (...args: unknown[]) => unknown>
     ipcMain.handle(IPC_CALL, (_event, method: string, args: unknown[]) => {

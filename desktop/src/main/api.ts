@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { dialog, shell, type BrowserWindow } from 'electron'
 import { buildThumbnailArgs } from '../core/exportFilter'
 import { findSource } from '../core/timeline'
-import type { Api, OpenResult, ProjectView } from '../shared/api'
+import type { Api, OpenResult, ProjectView, UpdateOffer } from '../shared/api'
 import type { ExportService } from './exportService'
 import type { FontLibrary } from './fonts'
 import { runFfmpeg } from './ffmpeg'
@@ -32,9 +32,9 @@ export interface ApiDeps {
   drive: DriveService
   getWindow: () => BrowserWindow | null
   version: string
-  checkForUpdate: () => Promise<string>
-  updateReady: () => string | null
-  restartToUpdate: () => Promise<void>
+  checkForUpdate: () => Promise<string | null>
+  updateOffer: () => UpdateOffer | null
+  startUpdate: () => Promise<string | null>
 }
 
 /** The session's view plus what only this layer knows: URLs for the thumbnail files. */
@@ -50,7 +50,7 @@ export function presentProject(session: ProjectSession, media: MediaLibrary): Pr
   return { ...view, thumbnails }
 }
 
-export function createApi({ dataDir, session, media, mpv, settings, exporter, fonts, auth, drive, getWindow, applyUiScale, version, checkForUpdate, updateReady, restartToUpdate }: ApiDeps): Api {
+export function createApi({ dataDir, session, media, mpv, settings, exporter, fonts, auth, drive, getWindow, applyUiScale, version, checkForUpdate, updateOffer, startUpdate }: ApiDeps): Api {
   const present = (): ProjectView | null => presentProject(session, media)
   /** Run an edit, then answer with the fresh project. */
   const edit = async (change: () => unknown): Promise<ProjectView | null> => {
@@ -198,8 +198,8 @@ export function createApi({ dataDir, session, media, mpv, settings, exporter, fo
 
     appVersion: async () => version,
     checkForUpdate,
-    updateReady: async () => updateReady(),
-    restartToUpdate,
+    updateOffer: async () => updateOffer(),
+    startUpdate,
 
     getSettings: async () => settings.get(),
     updateSettings: async (change) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AArrowDown, AArrowUp, Download, FolderOpen, Redo2, Scissors, Undo2, X } from 'lucide-react'
+import { AArrowDown, AArrowUp, FolderOpen, Redo2, Scissors, Undo2, X } from 'lucide-react'
 import { UI_SCALE_MAX, UI_SCALE_MIN } from '../../../shared/api'
 import { api } from '../lib/api'
 import { useStore } from '../store'
@@ -18,14 +18,16 @@ export default function TitleBar() {
   const exporting = useStore((s) => s.progress !== null)
   const update = useStore((s) => s.update)
   const scale = useStore((s) => s.settings?.uiScale ?? 1)
-  const { stepUiScale, setStatus } = useStore.getState()
+  const { stepUiScale, setStatus, setUpdateOpen } = useStore.getState()
   const [version, setVersion] = useState('')
   const [checking, setChecking] = useState(false)
   useEffect(() => void api.appVersion().then(setVersion), [])
   const checkForUpdate = (): void => {
+    if (update) return setUpdateOpen(true)
     setChecking(true)
     setStatus('새 버전이 있는지 확인하는 중입니다…')
-    void api.checkForUpdate().then(setStatus).finally(() => setChecking(false))
+    // a newer version opens its own dialog; anything else is told in the status line
+    void api.checkForUpdate().then((message) => setStatus(message ?? '')).finally(() => setChecking(false))
   }
 
   return (
@@ -37,8 +39,13 @@ export default function TitleBar() {
         VideoCutter
       </div>
       <span className="mr-2">
-        <Button label="지금 버전입니다. 누르면 새 버전이 있는지 확인합니다" disabled={checking || !version} onClick={checkForUpdate}>
-          <span className="tnum text-xs text-ink-2">v{version}</span>
+        <Button
+          label={update ? `새 버전 ${update.version}이 나왔습니다. 누르면 업데이트할 수 있습니다` : '지금 버전입니다. 누르면 새 버전이 있는지 확인합니다'}
+          active={!!update}
+          disabled={checking || !version}
+          onClick={checkForUpdate}
+        >
+          <span className="tnum px-0.5 text-xs">{update ? `v${version} → ${update.version} 업데이트` : `v${version}`}</span>
         </Button>
       </span>
       <Button label="영상 열기" shortcut="Ctrl+O" disabled={exporting} onClick={() => void openVideo()}>
@@ -63,21 +70,6 @@ export default function TitleBar() {
         </div>
       )}
       <div className="ml-auto flex shrink-0 items-center pl-2">
-        {update && (
-          <span className="mr-2">
-            <Button
-              variant="primary"
-              label={exporting
-                ? '내보내기가 끝나면 설치할 수 있습니다'
-                : `새 버전(${update})이 준비됐습니다. 누르면 프로그램이 잠깐 꺼졌다가 새 버전으로 다시 켜집니다. 누르지 않아도 프로그램을 끌 때 설치됩니다.`}
-              disabled={exporting}
-              onClick={() => void api.restartToUpdate()}
-            >
-              <Download size={15} />
-              <span className="pr-1 text-xs">새 버전 설치</span>
-            </Button>
-          </span>
-        )}
         <DriveButton />
         <span className="mx-1 h-4 w-px bg-line" />
         <Button label="화면 글씨 작게" shortcut="Ctrl+-" disabled={scale <= UI_SCALE_MIN} onClick={() => stepUiScale(-1)}>

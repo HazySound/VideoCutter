@@ -4,6 +4,7 @@ import { Tooltip } from 'radix-ui'
 import { api, onEvent, pathForFile } from './lib/api'
 import { useStore } from './store'
 import Notice from './components/Notice'
+import UpdateDialog from './components/UpdateDialog'
 import RightPanel from './components/RightPanel'
 import Sidebar from './components/Sidebar'
 import Stage from './components/Stage'
@@ -80,7 +81,7 @@ export default function App() {
     const offProject = onEvent('project', setProject)
     void api.driveStatus().then(setDrive)
     const offDrive = onEvent('drive', setDrive)
-    void api.updateReady().then(setUpdate)
+    void api.updateOffer().then(setUpdate)
     const offUpdate = onEvent('update', setUpdate)
     window.addEventListener('keydown', onKeyDown)
     return () => {
@@ -108,7 +109,8 @@ export default function App() {
           e.preventDefault()
           setDropping(false)
           const file = e.dataTransfer.files[0]
-          if (file) void useStore.getState().openVideo(pathForFile(file))
+          // a question on screen (e.g. the update) comes first
+          if (file && !document.querySelector('[role="alertdialog"]')) void useStore.getState().openVideo(pathForFile(file))
         }}
       >
         <TitleBar />
@@ -133,6 +135,7 @@ export default function App() {
           </AnimatePresence>
         </footer>
         <Notice />
+        <UpdateDialog />
         <AnimatePresence>
           {dropping && (
             <motion.div
