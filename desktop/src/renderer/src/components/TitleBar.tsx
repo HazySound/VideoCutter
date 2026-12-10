@@ -1,7 +1,5 @@
-import { useEffect, useState } from 'react'
 import { AArrowDown, AArrowUp, FolderOpen, Redo2, Scissors, Undo2, X } from 'lucide-react'
 import { UI_SCALE_MAX, UI_SCALE_MIN } from '../../../shared/api'
-import { api } from '../lib/api'
 import { useStore } from '../store'
 import Button from './Button'
 import DriveButton from './DriveButton'
@@ -18,17 +16,8 @@ export default function TitleBar() {
   const exporting = useStore((s) => s.progress !== null)
   const update = useStore((s) => s.update)
   const scale = useStore((s) => s.settings?.uiScale ?? 1)
-  const { stepUiScale, setStatus, setUpdateOpen } = useStore.getState()
-  const [version, setVersion] = useState('')
-  const [checking, setChecking] = useState(false)
-  useEffect(() => void api.appVersion().then(setVersion), [])
-  const checkForUpdate = (): void => {
-    if (update) return setUpdateOpen(true)
-    setChecking(true)
-    setStatus('새 버전이 있는지 확인하는 중입니다…')
-    // a newer version opens its own dialog; anything else is told in the status line
-    void api.checkForUpdate().then((message) => setStatus(message ?? '')).finally(() => setChecking(false))
-  }
+  const version = useStore((s) => s.version)
+  const { stepUiScale, checkForUpdate } = useStore.getState()
 
   return (
     <header className="drag flex h-11 shrink-0 items-center gap-1 border-b border-line pl-3 pr-[calc(150px/var(--zoom,1))]">
@@ -42,8 +31,8 @@ export default function TitleBar() {
         <Button
           label={update ? `새 버전 ${update.version}이 나왔습니다. 누르면 업데이트할 수 있습니다` : '지금 버전입니다. 누르면 새 버전이 있는지 확인합니다'}
           active={!!update}
-          disabled={checking || !version}
-          onClick={checkForUpdate}
+          disabled={!version}
+          onClick={() => void checkForUpdate()}
         >
           <span className="tnum px-0.5 text-xs">{update ? `v${version} → ${update.version} 업데이트` : `v${version}`}</span>
         </Button>

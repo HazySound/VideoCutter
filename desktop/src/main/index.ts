@@ -176,14 +176,16 @@ if (!app.requestSingleInstanceLock()) {
     }
     const startUpdate = async (): Promise<string | null> => {
       if (!offer) return '받을 새 버전이 없습니다.'
+      // The window is locked from here on, so the last backup to Drive can run while the
+      // download does — closing then doesn't have to wait for it.
+      exporter.cancel()
+      session.flush()
+      const backup = drive.backupOnQuit()
       if (!(await downloadUpdate((percent) => emit('updateProgress', percent)))) {
         return '새 버전을 내려받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 해 주세요.'
       }
       emit('updateProgress', 100)
-      exporter.cancel()
-      session.flush()
-      // the last backup happens here, so the installer never has to wait for it
-      await drive.backupOnQuit()
+      await backup
       backedUp = true
       installUpdateNow()
       return null

@@ -101,7 +101,13 @@ interface State {
   /** a newer version that is out, and whether its dialog is showing */
   update: UpdateOffer | null
   updateOpen: boolean
+  /** a check asked for by hand: 'checking', or what it found to say (null = nothing to say) */
+  updateCheck: string | null
+  /** this app's version */
+  version: string
   setUpdateOpen: (open: boolean) => void
+  /** Open the version window: the waiting update if there is one, else look for one now. */
+  checkForUpdate: () => Promise<void>
   setUpdate: (offer: UpdateOffer | null) => void
   notice: Notice | null
 
@@ -309,8 +315,16 @@ export const useStore = create<State>((set, get) => {
     setDrive: (status) => set({ drive: status }),
     update: null,
     updateOpen: false,
+    updateCheck: null,
+    version: '',
     setUpdate: (offer) => set({ update: offer, updateOpen: offer !== null }),
-    setUpdateOpen: (open) => set({ updateOpen: open }),
+    setUpdateOpen: (open) => set(open ? { updateOpen: true } : { updateOpen: false, updateCheck: null }),
+    checkForUpdate: async () => {
+      if (get().update) return set({ updateOpen: true })
+      set({ updateOpen: true, updateCheck: 'checking' })
+      // a newer version arrives as the `update` event (and shows itself); anything else is said here
+      set({ updateCheck: await api.checkForUpdate() })
+    },
     notice: null,
 
     setProject: apply,

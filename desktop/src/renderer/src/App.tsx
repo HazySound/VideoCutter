@@ -82,6 +82,7 @@ export default function App() {
     void api.driveStatus().then(setDrive)
     const offDrive = onEvent('drive', setDrive)
     void api.updateOffer().then(setUpdate)
+    void api.appVersion().then((version) => useStore.setState({ version }))
     const offUpdate = onEvent('update', setUpdate)
     window.addEventListener('keydown', onKeyDown)
     return () => {
@@ -103,7 +104,8 @@ export default function App() {
           setDropping(true)
         }}
         onDragLeave={(e) => {
-          if (e.currentTarget === e.target) setDropping(false)
+          // gone from the window (not just onto another part of it): relatedTarget is what the drag moved onto
+          if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDropping(false)
         }}
         onDrop={(e) => {
           e.preventDefault()
